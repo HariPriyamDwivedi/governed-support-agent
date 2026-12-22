@@ -105,9 +105,24 @@ class SupportState(TypedDict, total=False):
 
 # ── nodes ────────────────────────────────────────────────────────────────────
 
+# Everything a turn works out for itself. The checkpointer keeps state between
+# turns, so without this reset an approval, ticket or order from one question
+# would still be there for the next one.
+FRESH_TURN: dict = {
+    "query": "", "intent": "other", "order_id": None, "order": None, "order_missing": False,
+    "chunks": [], "grounded": False, "rewrites": 0, "answer": "", "needs_ticket": False,
+    "blocked_reason": None, "guard_reasons": [], "refund_amount": None, "approved": None,
+    "approver": None, "approval_error": None, "ticket_id": None, "refund_request_id": None, "final": "",
+}
+
+
 def guard_input(state: SupportState) -> dict:
-    """Stop prompt injection and topics the policy refuses, before any model sees them."""
-    question, policy = state["question"], get_policy()
+    """Start the turn clean, then stop prompt injection and refused topics before any model sees them."""
+    return {**FRESH_TURN, **_check_input(state["question"])}
+
+
+def _check_input(question: str) -> dict:
+    policy = get_policy()
     if injection_score(question) >= policy.injection_threshold:
         return {"blocked_reason": "prompt_injection", "answer": INJECTION_MESSAGE, "needs_ticket": False}
     topic = blocked_topic(question, policy)

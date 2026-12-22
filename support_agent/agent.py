@@ -11,8 +11,9 @@ works; its reply just shows placeholders instead of the customer's values.
 
 from __future__ import annotations
 
+import threading
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal, Optional
 
 from langgraph.types import Command
@@ -39,6 +40,21 @@ class Reply:
     status: Literal["answered", "needs_approval", "blocked"]
     ticket_id: Optional[str] = None
     refund_request_id: Optional[str] = None
+    trace_id: Optional[str] = None
+
+
+class NotWaiting(Exception):
+    """A decision came in for a conversation that has no refund waiting."""
+
+
+@dataclass
+class _Run:
+    """One request's own trace and costs. Requests run in parallel, so none of
+    this can live on the agent."""
+
+    thread_id: str
+    trace_id: str
+    usage: UsageLog = field(default_factory=UsageLog)
 
 
 class SupportAgent:
@@ -55,60 +71,89 @@ class SupportAgent:
         self.audit = audit or get_audit()
         self.max_cost_usd = policy.max_cost_usd_per_request if max_cost_usd is None else max_cost_usd
         self._mappings: dict[str, dict[str, str]] = {}
+        # One conversation is handled one request at a time, so a refund can't be
+        # decided twice. A fixed pool of locks: memory doesn't grow with threads.
+        self._locks = [threading.Lock() for _ in range(256)]
+        # The most recent run, for the terminal demo and evals (one at a time).
         self.last_usage: Optional[UsageLog] = None
         self.last_trace_id: Optional[str] = None
 
-    def _new_trace(self) -> str:
-        self.last_trace_id = uuid.uuid4().hex
-        return self.last_trace_id
+    def _lock(self, thread_id: str) -> threading.Lock:
+        return self._locks[hash(thread_id) % len(self._locks)]
 
-    def _config(self, thread_id: str, callbacks: list[Any] | None) -> dict:
-        self.last_usage = UsageLog()
-        guard = BudgetGuard(self.max_cost_usd, self.last_usage)
-        tracer = make_tracer(self.last_trace_id or self._new_trace())
+    def _new_run(self, thread_id: str, trace_id: str | None) -> _Run:
+        run = _Run(thread_id, trace_id or uuid.uuid4().hex)
+        self.last_usage, self.last_trace_id = run.usage, run.trace_id
+        return run
+
+    def _config(self, run: _Run, callbacks: list[Any] | None) -> dict:
+        guard = BudgetGuard(self.max_cost_usd, run.usage)
         return {
-            "configurable": {"thread_id": thread_id},
-            "callbacks": [guard, self.last_usage, tracer, *(callbacks or [])],
-            "metadata": {"langfuse_session_id": thread_id, "langfuse_tags": ["support-agent"]},
+            "configurable": {"thread_id": run.thread_id},
+            "callbacks": [guard, run.usage, make_tracer(run.trace_id), *(callbacks or [])],
+            "metadata": {"langfuse_session_id": run.thread_id, "langfuse_tags": ["support-agent"]},
             "run_name": "support_agent",
         }
 
-    def ask(self, question: str, customer_id: str, thread_id: str, callbacks: list[Any] | None = None) -> Reply:
-        redaction = self.redactor.redact(question, self._mappings.get(thread_id, {}))
-        self.audit.record(
-            "request", thread_id, customer_id=customer_id, question_chars=len(question), pii=redaction.found,
-            trace_id=self._new_trace(),
-        )
-        if redaction.blocked:
-            self.audit.record("blocked", thread_id, reason="pii:" + ",".join(redaction.blocked))
-            return self._finish(thread_id, Reply(BLOCKED_PII_MESSAGE, "blocked"))
-        self._mappings[thread_id] = redaction.mapping
-        return self._run(thread_id, {"question": redaction.text, "customer_id": customer_id}, callbacks)
+    def ask(self, question: str, customer_id: str, thread_id: str, callbacks: list[Any] | None = None,
+            trace_id: str | None = None) -> Reply:
+        run = self._new_run(thread_id, trace_id)
+        with self._lock(thread_id):
+            redaction = self.redactor.redact(question, self._mappings.get(thread_id, {}))
+            self.audit.record(
+                "request", thread_id, customer_id=customer_id, question_chars=len(question), pii=redaction.found,
+                trace_id=run.trace_id,
+            )
+            if redaction.blocked:
+                self.audit.record("blocked", thread_id, reason="pii:" + ",".join(redaction.blocked))
+                return self._finish(run, Reply(BLOCKED_PII_MESSAGE, "blocked"))
+            if self.waiting(thread_id):
+                # Running the graph again would drop the refund that is waiting.
+                return self._finish(run, Reply(WAITING_MESSAGE, "needs_approval"))
+            self._mappings[thread_id] = redaction.mapping
+            return self._run(run, {"question": redaction.text, "customer_id": customer_id}, callbacks)
 
-    def decide(self, thread_id: str, decision: str, approver: str, callbacks: list[Any] | None = None) -> Reply:
-        self._new_trace()
-        reply = self._run(thread_id, Command(resume={"decision": decision, "approver": approver}), callbacks)
+    def decide(self, thread_id: str, decision: str, approver: str, callbacks: list[Any] | None = None,
+               trace_id: str | None = None) -> Reply:
+        """Resume a paused refund. Raises NotWaiting if there is nothing to decide."""
+        run = self._new_run(thread_id, trace_id)
+        with self._lock(thread_id):
+            if not self.waiting(thread_id):
+                raise NotWaiting(thread_id)
+            reply = self._run(run, Command(resume={"decision": decision, "approver": approver}), callbacks)
+            state = self.state(thread_id)
+            self.audit.record(
+                "approval",
+                thread_id,
+                decision=decision,
+                approver=approver,
+                valid=not state.get("approval_error"),
+                approved=bool(state.get("approved")),
+            )
+            return reply
+
+    def waiting(self, thread_id: str) -> bool:
+        """Is this conversation paused for an approver?"""
+        return self.graph.get_state({"configurable": {"thread_id": thread_id}}).next == ("approval",)
+
+    def current(self, thread_id: str) -> Optional[Reply]:
+        """The latest reply in a conversation, or None if it has none."""
+        if self.waiting(thread_id):
+            return Reply(WAITING_MESSAGE, "needs_approval")
         state = self.state(thread_id)
-        self.audit.record(
-            "approval",
-            thread_id,
-            decision=decision,
-            approver=approver,
-            valid=not state.get("approval_error"),
-            approved=bool(state.get("approved")),
-        )
-        return reply
+        return self._reply(thread_id, state) if state.get("final") else None
 
-    def _run(self, thread_id: str, payload: Any, callbacks: list[Any] | None) -> Reply:
+    def _run(self, run: _Run, payload: Any, callbacks: list[Any] | None) -> Reply:
+        thread_id = run.thread_id
         try:
-            result = self.graph.invoke(payload, self._config(thread_id, callbacks))
+            result = self.graph.invoke(payload, self._config(run, callbacks))
         except BudgetExceeded:
-            self._audit_model_calls(thread_id)
+            self._audit_model_calls(run)
             self.audit.record("blocked", thread_id, reason="budget", max_cost_usd=self.max_cost_usd)
             ticket = create_ticket.invoke({"summary": "Request stopped: model cost ceiling reached"})
             self.audit.record("tool", thread_id, name="create_ticket", ticket_id=ticket)
-            return self._finish(thread_id, Reply(f"{TROUBLE_MESSAGE} Your ticket is {ticket}.", "answered", ticket))
-        self._audit_model_calls(thread_id)
+            return self._finish(run, Reply(f"{TROUBLE_MESSAGE} Your ticket is {ticket}.", "answered", ticket))
+        self._audit_model_calls(run)
         if result.get("blocked_reason"):
             self.audit.record("blocked", thread_id, reason=result["blocked_reason"])
         if result.get("guard_reasons"):
@@ -120,18 +165,19 @@ class SupportAgent:
                 "tool", thread_id, name="request_refund", refund_request_id=result["refund_request_id"],
                 approver=result.get("approver"),
             )
-        return self._finish(thread_id, self._reply(thread_id, result))
+        return self._finish(run, self._reply(thread_id, result))
 
-    def _audit_model_calls(self, thread_id: str) -> None:
-        for r in self.last_usage.records if self.last_usage else []:
+    def _audit_model_calls(self, run: _Run) -> None:
+        for r in run.usage.records:
             self.audit.record(
-                "model_call", thread_id, group=r["group"], model=r["model"],
+                "model_call", run.thread_id, group=r["group"], model=r["model"],
                 tokens=r["prompt_tokens"] + r["completion_tokens"], cost_usd=r["cost_usd"],
             )
 
-    def _finish(self, thread_id: str, reply: Reply) -> Reply:
+    def _finish(self, run: _Run, reply: Reply) -> Reply:
+        reply.trace_id = run.trace_id
         self.audit.record(
-            "reply", thread_id, status=reply.status, ticket_id=reply.ticket_id,
+            "reply", run.thread_id, status=reply.status, ticket_id=reply.ticket_id,
             refund_request_id=reply.refund_request_id,
         )
         return reply
