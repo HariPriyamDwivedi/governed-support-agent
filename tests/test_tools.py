@@ -42,3 +42,18 @@ def test_big_refund_needs_approver():
 
 def test_refund_for_unknown_order_is_refused():
     assert request_refund.invoke({"order_id": "ORD-99999", "amount": 100, "approved_by": None}).startswith("Refused")
+
+
+def test_orders_reload_from_seed_file_on_open(tmp_path):
+    import json
+    import sqlite3
+
+    from support_agent.store import Store
+
+    path = tmp_path / "stale.sqlite"
+    Store(path)
+    db = sqlite3.connect(path)
+    db.execute("UPDATE orders SET data = ? WHERE order_id = 'ORD-10001'", (json.dumps({"order_id": "ORD-10001"}),))
+    db.commit()
+    db.close()
+    assert Store(path).get_order("ORD-10001", "CUST-001")["customer_tier"] == "silver"

@@ -1,6 +1,6 @@
 """A small SQLite database for orders, tickets and refund requests.
 
-Orders are seeded from data/orders.json the first time the database opens.
+Orders are reloaded from data/orders.json every time the database opens.
 The file lives at $SUPPORT_AGENT_DB (default data/runtime.sqlite, git-ignored),
 so tests can point it at a temporary file.
 """
@@ -33,9 +33,11 @@ class Store:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as db:
             db.executescript(SCHEMA)
-            if db.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 0:
-                for order in json.loads(ORDERS_SEED.read_text()):
-                    db.execute("INSERT INTO orders VALUES (?, ?)", (order["order_id"], json.dumps(order)))
+            # Orders are reference data: reload them every time so the database
+            # never drifts from data/orders.json.
+            db.execute("DELETE FROM orders")
+            for order in json.loads(ORDERS_SEED.read_text()):
+                db.execute("INSERT INTO orders VALUES (?, ?)", (order["order_id"], json.dumps(order)))
 
     def _connect(self) -> sqlite3.Connection:
         return sqlite3.connect(self.path)
