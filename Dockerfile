@@ -1,10 +1,10 @@
-FROM python:3.13-slim AS build
+FROM python:3.15-slim AS build
 WORKDIR /build
 COPY requirements.lock .
 RUN python -m venv /opt/venv \
  && /opt/venv/bin/pip install --no-cache-dir --require-hashes -r requirements.lock
 
-FROM python:3.13-slim
+FROM python:3.15-slim
 RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin app \
  && install -d -o app -g app -m 700 /app/var
 COPY --from=build /opt/venv /opt/venv
