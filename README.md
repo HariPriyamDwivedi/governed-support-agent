@@ -82,6 +82,7 @@ With no API key it runs fully offline on a built-in fake model, which is also wh
 
 ## Known limits
 
+- Nothing checks that an order belongs to the person asking; a real deployment needs the logged-in customer's id and order lookups scoped to it (step 3).
 - The live vector threshold (`vector_min_live` in `config/retrieval.yaml`) is a starting guess. It needs tuning on an eval set (step 4).
 - The ontology only knows the words listed as aliases; a product it has never heard of won't be linked to a category unless the order says so.
 - The checkpointer is in memory, so a paused approval is lost if the process stops.

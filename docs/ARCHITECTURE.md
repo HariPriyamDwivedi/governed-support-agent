@@ -79,6 +79,7 @@ Question: "Can I return the vegetables from ORD-10003?" (ORD-10003: a Gold custo
 
 ## Known limits
 
+- Nothing checks that the order belongs to the person asking: anyone who types an order id gets that order used in the answer. A real deployment needs the customer's identity from login, and `lookup_order` scoped to it (step 3).
 - `vector_min_live` (0.70) is a starting guess for bge-small. It needs tuning on an eval set.
 - The ontology only knows its listed aliases. A product it has never heard of isn't linked to a category unless the order says so.
 - Policies relevant only because of the order, and not the question, are not surfaced (see above).
