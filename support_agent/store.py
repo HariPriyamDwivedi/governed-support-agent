@@ -1,0 +1,63 @@
+"""A small SQLite database for orders, tickets and refund requests.
+
+Orders are seeded from data/orders.json the first time the database opens.
+The file lives at $SUPPORT_AGENT_DB (default data/runtime.sqlite, git-ignored),
+so tests can point it at a temporary file.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+from pathlib import Path
+
+DATA_DIR = Path(__file__).resolve().parent.parent / "data"
+DEFAULT_DB = DATA_DIR / "runtime.sqlite"
+ORDERS_SEED = DATA_DIR / "orders.json"
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS orders (order_id TEXT PRIMARY KEY, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS tickets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, summary TEXT NOT NULL, order_id TEXT,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS refund_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, order_id TEXT NOT NULL, amount INTEGER NOT NULL,
+    approved_by TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+"""
+
+
+class Store:
+    def __init__(self, path: Path) -> None:
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self._connect() as db:
+            db.executescript(SCHEMA)
+            if db.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 0:
+                for order in json.loads(ORDERS_SEED.read_text()):
+                    db.execute("INSERT INTO orders VALUES (?, ?)", (order["order_id"], json.dumps(order)))
+
+    def _connect(self) -> sqlite3.Connection:
+        return sqlite3.connect(self.path)
+
+    def get_order(self, order_id: str) -> dict | None:
+        with self._connect() as db:
+            row = db.execute("SELECT data FROM orders WHERE order_id = ?", (order_id.upper(),)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def add_ticket(self, summary: str, order_id: str | None) -> str:
+        with self._connect() as db:
+            cur = db.execute("INSERT INTO tickets (summary, order_id) VALUES (?, ?)", (summary, order_id))
+        return f"TKT-{cur.lastrowid:04d}"
+
+    def add_refund_request(self, order_id: str, amount: int, approved_by: str | None) -> str:
+        with self._connect() as db:
+            cur = db.execute(
+                "INSERT INTO refund_requests (order_id, amount, approved_by) VALUES (?, ?, ?)",
+                (order_id.upper(), amount, approved_by),
+            )
+        return f"RFD-{cur.lastrowid:04d}"
+
+
+def get_store() -> Store:
+    return Store(Path(os.getenv("SUPPORT_AGENT_DB") or DEFAULT_DB))

@@ -14,9 +14,11 @@ from support_agent.usage import UsageLog
 
 
 @pytest.fixture(autouse=True)
-def offline(monkeypatch):
-    # Tests always use the offline fake model, so they never call an API.
+def offline(monkeypatch, tmp_path):
+    # Tests always use the offline fake model, so they never call an API,
+    # and a fresh database, so tickets and refunds start from 0001.
     monkeypatch.setenv("SUPPORT_AGENT_OFFLINE", "1")
+    monkeypatch.setenv("SUPPORT_AGENT_DB", str(tmp_path / "runtime.sqlite"))
 
 
 def run(graph, payload, thread):
@@ -32,9 +34,15 @@ def test_direct_answer_without_rewrite():
 
 def test_weak_retrieval_triggers_rewrite_then_answers():
     graph = build_graph()
-    # "money back" is not a word in the docs; the rewrite adds "refund".
-    result = run(graph, {"question": "Can I get my money back?"}, "t2")
+    # "log in" is not how the docs say it; the rewrite adds "password account".
+    result = run(graph, {"question": "I can't log in"}, "t2")
     assert result["rewrites"] == 1
+    assert "password" in result["final"].lower()
+
+
+def test_ontology_understands_money_back_without_a_rewrite():
+    result = run(build_graph(), {"question": "Can I get my money back?"}, "t2b")
+    assert result["rewrites"] == 0
     assert "refund" in result["final"].lower()
 
 
@@ -87,7 +95,7 @@ def use_models(monkeypatch, fast, smart):
 def test_usage_log_records_groups_per_node():
     log = UsageLog()
     build_graph().invoke(
-        {"question": "Can I get my money back?"},
+        {"question": "I can't log in"},
         {"configurable": {"thread_id": "u1"}, "callbacks": [log]},
     )
     groups = [r["group"] for r in log.records]
@@ -105,8 +113,9 @@ def test_bad_classify_json_falls_back_to_rules(monkeypatch):
 def test_model_failure_gives_trouble_message(monkeypatch):
     use_models(monkeypatch, fast=OfflineChatModel(group="fast"), smart=BrokenChatModel())
     result = run(build_graph(), {"question": "How long does express shipping take?"}, "f1")
-    assert result["final"] == TROUBLE_MESSAGE
+    assert result["final"].startswith(TROUBLE_MESSAGE)
     assert result["needs_ticket"] is True
+    assert result["ticket_id"] == "TKT-0001"
 
 
 def test_empty_question_makes_no_model_call():
@@ -114,3 +123,44 @@ def test_empty_question_makes_no_model_call():
     result = build_graph().invoke({"question": "   "}, {"configurable": {"thread_id": "e1"}, "callbacks": [log]})
     assert "don't know" in result["final"].lower()
     assert log.records == []
+
+
+def test_order_context_brings_tier_policy():
+    result = run(build_graph(), {"question": "Can I get a free return pickup for ORD-10002?"}, "o1")
+    assert result["order"]["customer_tier"] == "gold"
+    assert "gold_benefits.md" in result["final"]
+    assert "free_express_returns -applies_to-> gold" in result["final"]
+
+
+def test_perishable_return_cites_the_exclusion():
+    result = run(build_graph(), {"question": "Can I return the vegetables from ORD-10003?"}, "o2")
+    assert "returns_perishables.md" in result["final"]
+    assert "-excludes-> return" in result["final"]
+
+
+def test_unknown_order_raises_ticket_without_answer_model_call():
+    log = UsageLog()
+    result = build_graph().invoke(
+        {"question": "Where is my order ORD-99999?"}, {"configurable": {"thread_id": "o3"}, "callbacks": [log]}
+    )
+    assert "couldn't find order ORD-99999" in result["final"]
+    assert result["ticket_id"] == "TKT-0001"
+    assert "smart" not in [r["group"] for r in log.records]
+
+
+def test_approved_refund_with_order_creates_refund_request():
+    graph = build_graph()
+    thread = str(uuid.uuid4())
+    paused = run(graph, {"question": "I want a refund of 8000 rupees for ORD-10004"}, thread)
+    assert "__interrupt__" in paused
+    done = run(graph, Command(resume="approve"), thread)
+    assert done["refund_request_id"] == "RFD-0001"
+    assert "RFD-0001" in done["final"]
+
+
+def test_ontology_copy_wins_over_search_duplicate():
+    result = run(build_graph(), {"question": "Can I return the vegetables from ORD-10003?"}, "o4")
+    first = result["chunks"][0]
+    assert first["method"] == "ontology"
+    assert "cannot be returned" in first["text"]
+    assert len({(c["source"], c["text"]) for c in result["chunks"]}) == len(result["chunks"])

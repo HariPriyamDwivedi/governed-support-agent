@@ -40,6 +40,10 @@ ANSWER_PROMPT = ChatPromptTemplate.from_messages(
             "TASK: answer\n"
             "You are a customer support assistant. Answer only from the context below. "
             "After each fact, name its source in brackets, like [shipping.md]. "
+            "Some context lines say 'via' a rule path, such as "
+            "'no_perishable_returns -excludes-> return': that rule applies to this customer's "
+            "order or question, so say plainly how it affects them. If a rule excludes "
+            "something another rule offers, the exclusion wins. "
             "If the context does not contain the answer, say you don't know.",
         ),
         ("human", "Context:\n{context}\n\nQuestion: {question}"),

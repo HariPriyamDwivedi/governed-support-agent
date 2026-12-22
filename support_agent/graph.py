@@ -1,13 +1,16 @@
 r"""A customer-support agent built with LangGraph.
 
 Flow:
-    classify -> retrieve -> grade --(weak)--> rewrite -> retrieve (one retry)
+    classify -> lookup -> retrieve -> grade --(weak)--> rewrite -> retrieve (one retry)
                                   \--(good or out of retries)--> generate
     generate --(big refund)--> approval (pauses for a human) -> finalize
              \--(otherwise)----------------------------------> finalize
 
 Every model call goes through LiteLLM (see models.py), picked by job:
 classify and rewrite use the cheap "fast" group, generate uses "smart".
+retrieve combines keyword search, vector search and the ontology (policies
+that apply to what was asked and to the customer's order). Tools for orders,
+tickets and refunds are called by nodes, never chosen by the model.
 Nodes take the run's config and pass it to their chains, so callbacks such
 as UsageLog see every call.
 """
@@ -28,17 +31,40 @@ from langgraph.types import interrupt
 from support_agent.models import get_chat_model
 from support_agent.offline_model import DONT_KNOW, rule_classify
 from support_agent.prompts import ANSWER_PROMPT, CLASSIFY_PROMPT, REWRITE_PROMPT
-from support_agent.retriever import Chunk, KeywordRetriever
+from support_agent.embeddings import get_embeddings
+from support_agent.models import is_offline
+from support_agent.ontology import Ontology
+from support_agent.retriever import Chunk, KeywordRetriever, fuse, is_grounded, thresholds
 from support_agent.schemas import Intent
+from support_agent.tools import REFUND_APPROVAL_LIMIT, create_ticket, lookup_order, request_refund
+from support_agent.vector_store import VectorRetriever
 
-KB_DIR = Path(__file__).resolve().parent.parent / "data" / "kb"
-MIN_SCORE = 0.25          # below this, retrieval is treated as weak
+ROOT = Path(__file__).resolve().parent.parent
+KB_DIR = ROOT / "data" / "kb"
 MAX_REWRITES = 1          # how many times we retry with a rewritten query
-REFUND_APPROVAL_LIMIT = 5000  # matches data/kb/refund_policy.md
 TROUBLE_MESSAGE = "I'm having trouble answering right now, so I've raised a ticket for you."
 
-retriever = KeywordRetriever(KB_DIR)
+keyword_retriever = KeywordRetriever(KB_DIR)
+ontology = Ontology.load()
+_vector: Optional[VectorRetriever] = None
 _intent_parser = PydanticOutputParser(pydantic_object=Intent)
+
+
+def vector_retriever() -> VectorRetriever:
+    """Built on first use: live mode may download the embedding model."""
+    global _vector
+    if _vector is None:
+        persist = None if is_offline() else ROOT / ".chroma"
+        _vector = VectorRetriever(KB_DIR, get_embeddings(), persist_dir=persist)
+    return _vector
+
+
+def order_entities(order: Optional[dict]) -> list[str]:
+    if not order:
+        return []
+    found = [order["customer_tier"], order["region"], order["shipping_method"], order.get("payment_method", "")]
+    found += [item["category"] for item in order["items"]]
+    return [e for e in dict.fromkeys(found) if e]
 
 
 class SupportState(TypedDict, total=False):
@@ -46,13 +72,17 @@ class SupportState(TypedDict, total=False):
     query: str
     intent: str
     order_id: Optional[str]
-    chunks: list[dict]  # {"source", "text", "score"}
+    order: Optional[dict]
+    order_missing: bool
+    chunks: list[dict]  # Chunk as a dict: source, text, score, method, via
     grounded: bool
     rewrites: int
     answer: str
     needs_ticket: bool
     refund_amount: Optional[int]
     approved: Optional[bool]
+    ticket_id: Optional[str]
+    refund_request_id: Optional[str]
     final: str
 
 
@@ -74,20 +104,38 @@ def classify(state: SupportState, config: RunnableConfig) -> dict:
         "rewrites": 0,
         "intent": intent.intent,
         "refund_amount": intent.refund_amount if intent.intent == "refund" else None,
-        "order_id": intent.order_id,
+        "order_id": intent.order_id.upper() if intent.order_id else None,
     }
 
 
+def lookup(state: SupportState) -> dict:
+    """If the customer gave an order id, fetch the order with the lookup tool."""
+    order_id = state.get("order_id")
+    if not order_id:
+        return {"order": None, "order_missing": False}
+    order = lookup_order.invoke({"order_id": order_id})
+    return {"order": order, "order_missing": order is None}
+
+
 def retrieve(state: SupportState) -> dict:
+    """Keyword + vector search, fused, plus the policies the ontology says apply."""
+    query, k = state["query"], thresholds()["fused_k"]
+    fused = fuse(keyword_retriever.search(query, k=3), vector_retriever().search(query, k=3), k=k)
+    hits = ontology.policies_for(ontology.find_entities(state["question"]), context=order_entities(state.get("order")))
+    from_graph = ontology.chunks_for(hits)
+    # Ontology chunks first: they are the rules that apply to this customer, and
+    # they carry the path that explains why. A search hit for the same paragraph
+    # is dropped, not the ontology copy.
+    in_graph = {(c.source, c.text) for c in from_graph}
+    from_search = [c for c in fused if (c.source, c.text) not in in_graph]
     # Keep state as plain dicts so the checkpointer can save it safely.
-    return {"chunks": [asdict(c) for c in retriever.search(state["query"], k=3)]}
+    return {"chunks": [asdict(c) for c in from_graph + from_search]}
 
 
 def grade(state: SupportState) -> dict:
-    """Is the best chunk relevant enough to answer from?"""
-    chunks = state.get("chunks") or []
-    top = chunks[0]["score"] if chunks else 0.0
-    return {"grounded": top >= MIN_SCORE}
+    """Is any chunk strong enough to answer from, by its own method's standard?"""
+    chunks = [Chunk(**c) for c in state.get("chunks") or []]
+    return {"grounded": is_grounded(chunks)}
 
 
 def rewrite(state: SupportState, config: RunnableConfig) -> dict:
@@ -102,12 +150,22 @@ def rewrite(state: SupportState, config: RunnableConfig) -> dict:
     return {"query": query, "rewrites": state.get("rewrites", 0) + 1}
 
 
+def context_line(c: Chunk) -> str:
+    label = f"{c.source} via {'; '.join(c.via)}" if c.via else c.source
+    return f"[{label}] {c.text}"
+
+
 def generate(state: SupportState, config: RunnableConfig) -> dict:
+    if state.get("order_missing"):
+        return {
+            "answer": f"I couldn't find order {state['order_id']}. I've raised a ticket so someone can check it.",
+            "needs_ticket": True,
+        }
     chunks = [Chunk(**c) for c in state["chunks"]] if state.get("grounded") else []
     if not chunks:
         return {"answer": DONT_KNOW, "needs_ticket": False}  # nothing to answer from: no model call
 
-    context = "\n".join(f"[{c.source}] {c.text}" for c in chunks)
+    context = "\n".join(context_line(c) for c in chunks)
     chain = ANSWER_PROMPT | get_chat_model("smart") | StrOutputParser()
     try:
         return {"answer": chain.invoke({"question": state["question"], "context": context}, config), "needs_ticket": False}
@@ -128,11 +186,27 @@ def approval(state: SupportState) -> dict:
 
 
 def finalize(state: SupportState) -> dict:
+    out: dict = {}
     if state.get("approved") is False:
-        return {"final": "A manager reviewed this refund and did not approve it. Support will contact you."}
-    if state.get("approved") is True:
-        return {"final": "Refund approved by a manager. " + state["answer"]}
-    return {"final": state["answer"]}
+        final = "A manager reviewed this refund and did not approve it. Support will contact you."
+    elif state.get("approved") is True:
+        final = "Refund approved by a manager. " + state["answer"]
+        if state.get("order") and state.get("refund_amount"):
+            result = request_refund.invoke(
+                {"order_id": state["order_id"], "amount": state["refund_amount"], "approved_by": "manager"}
+            )
+            if result.startswith("RFD-"):
+                out["refund_request_id"] = result
+                final += f" Refund request: {result}."
+    else:
+        final = state["answer"]
+
+    if state.get("needs_ticket"):
+        ticket = create_ticket.invoke({"summary": state["question"][:500], "order_id": state.get("order_id")})
+        out["ticket_id"] = ticket
+        final += f" Ticket: {ticket}."
+    out["final"] = final
+    return out
 
 
 # ── routing ──────────────────────────────────────────────────────────────────
@@ -157,6 +231,7 @@ def after_generate(state: SupportState) -> str:
 def build_graph(checkpointer=None):
     g = StateGraph(SupportState)
     g.add_node("classify", classify)
+    g.add_node("lookup", lookup)
     g.add_node("retrieve", retrieve)
     g.add_node("grade", grade)
     g.add_node("rewrite", rewrite)
@@ -165,7 +240,8 @@ def build_graph(checkpointer=None):
     g.add_node("finalize", finalize)
 
     g.add_edge(START, "classify")
-    g.add_edge("classify", "retrieve")
+    g.add_edge("classify", "lookup")
+    g.add_edge("lookup", "retrieve")
     g.add_edge("retrieve", "grade")
     g.add_conditional_edges("grade", after_grade, ["generate", "rewrite"])
     g.add_edge("rewrite", "retrieve")
