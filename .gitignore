@@ -9,3 +9,4 @@ __pycache__/
 .chroma/
 .cache/
 .traces/
+.secret/

@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS tickets (
 CREATE TABLE IF NOT EXISTS refund_requests (
     id INTEGER PRIMARY KEY AUTOINCREMENT, order_id TEXT NOT NULL, amount INTEGER NOT NULL,
     approved_by TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS threads (thread_id TEXT PRIMARY KEY, customer_id TEXT NOT NULL);
 """
 
 
@@ -63,6 +64,15 @@ class Store:
     def order_exists(self, order_id: str) -> bool:
         with self._connect() as db:
             return db.execute("SELECT 1 FROM orders WHERE order_id = ?", (order_id.upper(),)).fetchone() is not None
+
+    def add_thread(self, thread_id: str, customer_id: str) -> None:
+        with self._connect() as db:
+            db.execute("INSERT INTO threads VALUES (?, ?)", (thread_id, customer_id))
+
+    def thread_owner(self, thread_id: str) -> str | None:
+        with self._connect() as db:
+            row = db.execute("SELECT customer_id FROM threads WHERE thread_id = ?", (thread_id,)).fetchone()
+        return row[0] if row else None
 
     def add_ticket(self, summary: str, order_id: str | None) -> str:
         with self._connect() as db:

@@ -22,9 +22,9 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Optional, TypedDict
 
-from langchain_core.exceptions import OutputParserException
 from langchain_core.output_parsers import PydanticOutputParser, StrOutputParser
 from langchain_core.runnables import RunnableConfig
+import os
 import sqlite3
 
 from langgraph.checkpoint.memory import InMemorySaver
@@ -66,7 +66,7 @@ def vector_retriever() -> VectorRetriever:
     """Built on first use: live mode may download the embedding model."""
     global _vector
     if _vector is None:
-        persist = None if is_offline() else ROOT / ".chroma"
+        persist = None if is_offline() else Path(os.environ.get("SUPPORT_AGENT_CHROMA") or ROOT / ".chroma")
         _vector = VectorRetriever(KB_DIR, get_embeddings(), persist_dir=persist)
     return _vector
 
@@ -144,8 +144,10 @@ def classify(state: SupportState, config: RunnableConfig) -> dict:
     chain = CLASSIFY_PROMPT.partial(format_instructions=_intent_parser.get_format_instructions()) | get_chat_model("fast") | _intent_parser
     try:
         intent = chain.invoke({"question": question}, config)
-    except OutputParserException:
-        intent = rule_classify(question)  # the model's JSON was unusable: fall back to rules
+    except BudgetExceeded:
+        raise  # the cost ceiling ends the request; SupportAgent handles it
+    except Exception:
+        intent = rule_classify(question)  # the model failed or its JSON was unusable: fall back to rules
     return {
         "query": question,
         "rewrites": 0,

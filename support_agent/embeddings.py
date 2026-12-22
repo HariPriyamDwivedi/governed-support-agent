@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import os
 from pathlib import Path
 
 from langchain_core.embeddings import Embeddings
@@ -17,7 +18,7 @@ from langchain_core.embeddings import Embeddings
 from support_agent.models import is_offline
 from support_agent.retriever import tokenize
 
-CACHE_DIR = Path(__file__).resolve().parent.parent / ".cache" / "fastembed"
+CACHE_DIR = Path(os.environ.get("SUPPORT_AGENT_MODEL_CACHE") or Path(__file__).resolve().parent.parent / ".cache" / "fastembed")
 LIVE_MODEL = "BAAI/bge-small-en-v1.5"
 
 

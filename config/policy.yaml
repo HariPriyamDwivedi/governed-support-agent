@@ -50,3 +50,9 @@ allowed_models:
   - groq/openai/gpt-oss-20b
   - groq/openai/gpt-oss-120b
   - groq/meta-llama/llama-prompt-guard-2-86m
+
+# Limits on the HTTP service.
+api:
+  rate_limit_per_minute: 20   # per customer
+  max_question_chars: 2000
+  token_ttl_hours: 24

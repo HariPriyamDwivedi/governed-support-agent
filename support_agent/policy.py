@@ -18,6 +18,13 @@ class Approver(BaseModel):
     role: Literal["refund_approver"]
 
 
+class ApiLimits(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    rate_limit_per_minute: int
+    max_question_chars: int
+    token_ttl_hours: float
+
+
 class Policy(BaseModel):
     model_config = ConfigDict(extra="forbid")
     refund_approval_limit: int
@@ -28,6 +35,7 @@ class Policy(BaseModel):
     pii_allow_list: list[str] = []
     max_cost_usd_per_request: float
     allowed_models: list[str]
+    api: ApiLimits
 
     def is_approver(self, person: str | None) -> bool:
         return any(a.id == person and a.role == "refund_approver" for a in self.approvers)
