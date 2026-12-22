@@ -25,3 +25,8 @@ packages = ["support_agent"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+filterwarnings = [
+    # Noise from LiteLLM's own pydantic models, not from this project.
+    "ignore:.*is using the `ReadOnly` qualifier:UserWarning",
+    "ignore:.*are using the `ReadOnly` qualifier:UserWarning",
+]

@@ -1,0 +1,20 @@
+# Model groups. Every model call in the agent asks for a group, never a model id,
+# so swapping providers is a change to this file only.
+#   fast:  cheap and quick, for classify, guardrail checks and query rewriting
+#   smart: stronger, for the answer the customer reads
+model_list:
+  - model_name: fast
+    litellm_params:
+      model: groq/llama-3.1-8b-instant
+      api_key: os.environ/GROQ_API_KEY
+  - model_name: smart
+    litellm_params:
+      model: groq/llama-3.3-70b-versatile
+      api_key: os.environ/GROQ_API_KEY
+
+router_settings:
+  # If the smart model errors or times out, answer with the fast one.
+  fallbacks:
+    - smart: [fast]
+  num_retries: 1
+  timeout: 20
