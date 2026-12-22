@@ -1,19 +1,26 @@
 # Architecture
 
-_Describes the code as of step 2 (knowledge base, hybrid and ontology retrieval, tools). Updated as each step lands._
+_Describes the code as of step 3 (guardrails, PII redaction, governance). Updated as each step lands._
 
 ## In two lines
 
-A LangGraph graph answers customer-support questions for a fictional store, using keyword search, vector search and an ontology of the store's policies, plus the customer's order when one is named. Every model call goes through LiteLLM and is routed by job; tools for orders, tickets and refunds are called by the graph, not chosen by the model.
+A LangGraph graph answers customer-support questions for a fictional store, using keyword search, vector search and an ontology of the store's policies, plus the customer's order when one is named. Every model call goes through LiteLLM and is routed by job; tools for orders, tickets and refunds are called by the graph, not chosen by the model. A `SupportAgent` wrapper removes personal data before the graph runs, guard nodes check what comes in and what goes out, and every decision lands in a hash-chained audit log.
 
 ## The pieces
 
 ```
                                run.py / tests
-                                     │ invoke(question, config{thread_id, callbacks=[UsageLog]})
+                                     │ ask(question, customer_id, thread_id) / decide(thread_id, decision, approver)
                                      ▼
+┌──────────────────────────── agent.py (SupportAgent) ──────────────────────────────────┐
+│ pii.Redactor: Presidio + spaCy ─► card? stop ─► "<PHONE_NUMBER_1>" (mapping in memory) │
+│ callbacks: BudgetGuard (cost ceiling), UsageLog      audit.AuditLog: hash-chained JSONL │
+└──────────────────────┬─────────────────────────────────────────────▲──────────────────┘
+                       │ redacted question, customer_id               │ final → restore PII
+                       ▼                                              │
 ┌──────────────────────────────── graph.py (LangGraph) ─────────────────────────────────┐
-│ classify ─► lookup ─► retrieve ─► grade ─good─► generate ─refund>5000─► approval      │
+│ guard_input ─blocked─► finalize      (injection rules + Prompt Guard; blocked topics) │
+│ classify ─► lookup ─► retrieve ─► grade ─good─► generate ─► guard_output ─► approval  │
 │   (fast)    │ tool       │  ▲        │ weak       (smart)     │       (interrupt)     │
 │             │            │  └ rewrite◄┘ (fast)                └─otherwise─► finalize ◄┘│
 │             ▼            ▼                                              │ tools        │
@@ -23,13 +30,20 @@ A LangGraph graph answers customer-support questions for a fictional store, usin
 └───────────────────────────────────────────────────────────────────────────────────────┘
    models.py: group → LiteLLM Router (fast = groq/openai/gpt-oss-20b,
               smart = groq/openai/gpt-oss-120b, smart falls back to fast) or OfflineChatModel
-   store.py: SQLite (orders seeded from data/orders.json, tickets, refund_requests)
+   store.py: SQLite (orders loaded from data/orders.json, scoped by customer_id; tickets; refund_requests)
+   checkpointer: SqliteSaver (data/checkpoints.sqlite), so a paused approval survives a restart
+   config/policy.yaml: limits, approvers, blocked topics, PII actions, cost ceiling, allowed models
    data/: kb/*.md (16 policy docs), ontology.yaml (entities + relations), orders.json
 ```
 
 | File | Job |
 |---|---|
-| `graph.py` | State, the eight nodes, the two routing functions, `build_graph()` |
+| `agent.py` | `SupportAgent`: redact → graph → restore; audit events; budget stop |
+| `pii.py` | `Redactor` (Presidio, spaCy `en_core_web_sm`, Indian + custom recognizers), `restore()` |
+| `guardrails.py` | `injection_score()`, `blocked_topic()`, `check_answer()` |
+| `policy.py` | `Policy` (Pydantic, no unknown keys), `get_policy()` |
+| `audit.py`, `budget.py` | `AuditLog.record/verify`, CLI; `BudgetGuard` callback |
+| `graph.py` | State, the ten nodes, the routing functions, `build_graph()`, `make_checkpointer()` |
 | `retriever.py` | Paragraph chunks; TF-IDF search; `fuse()` (reciprocal rank fusion); `is_grounded()` |
 | `vector_store.py` | Chroma collection per version of the knowledge base; cosine similarity search |
 | `embeddings.py` | `FastEmbedEmbeddings` (bge-small, live) and `HashingEmbeddings` (offline) |
@@ -39,10 +53,12 @@ A LangGraph graph answers customer-support questions for a fictional store, usin
 
 ## One request, step by step
 
-Question: "Can I return the vegetables from ORD-10003?" (ORD-10003: a Gold customer in a tier-2 city, express delivery, paid by UPI, vegetables and milk.)
+Question from customer CUST-003: "Can I return the vegetables from ORD-10003? Call me on 9876543210." (ORD-10003: a Gold customer in a tier-2 city, express delivery, paid by UPI, vegetables and milk.)
 
+0. **SupportAgent.ask**: Presidio finds the phone number. The question becomes "… Call me on <PHONE_NUMBER_1>.", and the mapping stays in memory. An audit `request` line records `{"PHONE_NUMBER": 1}`, never the number. A card number would stop everything here with a safety message.
+0. **guard_input**: injection score from rules (and Prompt Guard when live) is under 0.5, and no blocked topic, so it carries on.
 1. **classify** (`fast`): intent `other`, order id `ORD-10003`, no refund amount. It falls back to rules if the JSON can't be parsed.
-2. **lookup** (tool): `lookup_order("ORD-10003")` returns the order. An unknown id sets `order_missing`.
+2. **lookup** (tool): `lookup_order("ORD-10003", "CUST-003")` returns the order. An unknown id, or one belonging to another customer, sets `order_missing`. The two cases look the same.
 3. **retrieve** (no model):
    - Keyword top 3 and vector top 3 are fused by rank into the top 4.
    - The ontology finds `return` and `perishables` in the question. The order adds `gold`, `tier2`, `express`, `upi` and `perishables` as context.
@@ -57,7 +73,10 @@ Question: "Can I return the vegetables from ORD-10003?" (ORD-10003: a Gold custo
    - Context lines read like `[returns_perishables.md via no_perishable_returns -excludes-> return] Perishables ... cannot be returned once delivered.`
    - The prompt says to cite sources, explain rule paths, and let an exclusion win over a benefit.
    - An unknown order gets "I couldn't find order …", and a ticket is flagged with no model call.
-6. **finalize**: opens a ticket if one is flagged. After a manager approves a refund on a known order, it records a refund request through `request_refund` (approver "manager").
+6. **guard_output**: the answer names `returns_perishables.md`, has no raw personal data, and promises no refund, so it passes. Otherwise it becomes "I'm not certain about that…" plus a ticket.
+7. **approval** (only for refunds above the limit): `interrupt()`. The graph is saved to SQLite and resumed with `{"decision", "approver"}`. An approver not in the policy counts as a rejection.
+8. **finalize**: opens a ticket if one is flagged. After an approval, it records a refund request with the approver's id.
+9. **SupportAgent**: writes `model_call`, `tool` and `reply` audit lines, swaps `<PHONE_NUMBER_1>` back to the customer's number, and returns the reply.
 
 ## Decisions and tradeoffs
 
@@ -77,12 +96,29 @@ Question: "Can I return the vegetables from ORD-10003?" (ORD-10003: a Gold custo
 
 **Tools called by nodes, not chosen by the model.** Looking up an order, opening a ticket and recording a refund have clear triggers (an order id was given, something failed, a manager approved). Letting the model decide when to call them adds a way to get it wrong and a model call, and buys nothing here. Code decides; the tools are still LangChain `@tool`s, so a model-driven agent can use them later. `request_refund` checks the approval limit itself, so even a wrong caller can't skip the manager.
 
+**Redact before the graph, in a wrapper, not inside a node.** If redaction were a node, the raw question would already be in the graph's input state and so in the checkpointer. Redacting outside means no code path anywhere sees the raw value: models, saved state, tickets, logs, traces. Cost: the mapping has to live somewhere. It lives in the wrapper's memory only, so after a restart replies show placeholders instead of values. That's a safe failure.
+
+**Presidio, not regex only, and not an LLM.** Regex handles fixed formats (phones, PAN, IFSC) well and misses names and places. An LLM finds everything but means sending the raw data to a model, which is exactly what we're preventing, and it's slow and costs money. Presidio combines a local NER model (spaCy) for names and places with pattern recognizers that have checksums and context words, and it's easy to add our own (UPI, IFSC, Indian mobile). Cost: spaCy's small model misses some names. The large model (about 400 MB) or a transformer would catch more.
+
+**Placeholders, not masking with `****`.** `<PHONE_NUMBER_1>` keeps meaning ("they gave a phone number"), stays the same across turns, and can be put back for the customer. `****` loses all three.
+
+**Injection: rules plus a small classifier, not an LLM judge.** Rules are free, instant and explainable, and catch the common attacks. Prompt Guard 2 (86M parameters) is built for this one job and is far cheaper and faster than asking a big model "is this an attack?". A big-model judge is itself open to injection. The real protection is structural, though: tools aren't chosen by the model, and refunds need a named approver whatever the text says.
+
+**Output checks in code.** Citation, leaked-PII and refund-promise checks are regex and set lookups: cheap and certain. Cost: "names a source" isn't "the source supports this claim". That needs evals (step 4).
+
+**Hash-chained JSONL for audit, not a database table.** Append-only lines are easy to ship anywhere, read with any tool and check with a few lines of code. The chain makes an edit or a deleted line visible. Cost: whoever can rewrite the whole file can recompute the chain, so production needs write-once storage behind it.
+
+**SQLite checkpointer, not Postgres.** It survives a restart with no server to run. Postgres (`langgraph-checkpoint-postgres`) is the swap for several workers (step 5).
+
+**Policy in YAML with a strict schema.** Rules that compliance or ops might change live in one reviewed file, not scattered constants. Pydantic rejects unknown keys, so `refund_aproval_limit` fails at startup instead of silently falling back to a default.
+
 ## Known limits
 
-- Nothing checks that the order belongs to the person asking: anyone who types an order id gets that order used in the answer. A real deployment needs the customer's identity from login, and `lookup_order` scoped to it (step 3).
+- The customer id is passed in by the caller. A real deployment takes it from the login session.
+- spaCy's small model misses some names (a first name on its own). Prompt Guard hasn't been run against the real Groq API.
+- The audit chain detects edits, not a full rewrite; production needs append-only storage.
 - `vector_min_live` (0.70) is a starting guess for bge-small. It needs tuning on an eval set.
 - The ontology only knows its listed aliases. A product it has never heard of isn't linked to a category unless the order says so.
 - Policies relevant only because of the order, and not the question, are not surfaced (see above).
-- The in-memory checkpointer loses a paused approval if the process stops.
-- Ticket summaries store the question as written. PII redaction arrives in step 3.
+- The placeholder mapping is in memory, so after a restart replies show placeholders.
 - The refund amount comes from the model (or the regex fallback) and isn't checked against the order total yet.
