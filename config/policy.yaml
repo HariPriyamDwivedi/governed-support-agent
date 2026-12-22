@@ -27,6 +27,7 @@ pii:
   PHONE_NUMBER: redact
   EMAIL_ADDRESS: redact
   LOCATION: redact
+  STREET_ADDRESS: redact
   IN_AADHAAR: redact
   IN_PAN: redact
   IN_PASSPORT: redact
@@ -35,6 +36,11 @@ pii:
   UPI_ID: redact
   IFSC_CODE: redact
   CREDIT_CARD: block
+
+# Words that are never personal data, even if a recognizer thinks so. India
+# is the store's own country: redacting it breaks "do you ship outside India?"
+# and protects nobody. Cities and other countries are still redacted.
+pii_allow_list: [India]
 
 # A single request may not spend more than this on model calls.
 max_cost_usd_per_request: 0.02

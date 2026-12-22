@@ -160,14 +160,27 @@ def retrieve(state: SupportState) -> dict:
     # is dropped, not the ontology copy.
     in_graph = {(c.source, c.text) for c in from_graph}
     from_search = [c for c in fused if (c.source, c.text) not in in_graph]
+    # The customer's own order goes last: the rules come first, the order is
+    # what they are applied to (and what "where is my order?" is answered from).
+    from_order = [order_chunk(state["order"])] if state.get("order") else []
     # Keep state as plain dicts so the checkpointer can save it safely.
-    return {"chunks": [asdict(c) for c in from_graph + from_search]}
+    return {"chunks": [asdict(c) for c in from_graph + from_search + from_order]}
+
+
+def order_chunk(order: dict) -> Chunk:
+    items = ", ".join(f"{i['name']} ({i['category'].replace('_', ' ')}, {i['price']} rupees)" for i in order.get("items", []))
+    text = (
+        f"Order {order['order_id']} is {order['status']}. It was placed on {order['placed_on']} with "
+        f"{order['shipping_method']} delivery, paid by {order['payment_method']}, by a {order['customer_tier']} "
+        f"member in a {order['region']} area. Items: {items}."
+    )
+    return Chunk(f"order {order['order_id']}", text, 1.0, "order", [])
 
 
 def grade(state: SupportState) -> dict:
     """Is any chunk strong enough to answer from, by its own method's standard?"""
     chunks = [Chunk(**c) for c in state.get("chunks") or []]
-    return {"grounded": is_grounded(chunks)}
+    return {"grounded": is_grounded(chunks, query=state.get("query") or state["question"])}
 
 
 def rewrite(state: SupportState, config: RunnableConfig) -> dict:

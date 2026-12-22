@@ -57,3 +57,33 @@ def test_grounding_uses_either_method():
     assert is_grounded([Chunk("a.md", "x", 0.90, "vector")])
     assert not is_grounded([Chunk("a.md", "x", 0.10, "keyword"), Chunk("b.md", "y", 0.20, "vector")])
     assert not is_grounded([])
+
+
+def test_ship_matches_shipping_and_locked_matches_lock():
+    assert tokenize("Do you ship abroad?")[0] == tokenize("International shipping")[1]
+    assert tokenize("locked") == tokenize("lock")
+    assert tokenize("delivered") == tokenize("deliver")
+
+
+def test_placeholders_are_not_search_words():
+    assert tokenize("Do you ship to <LOCATION_1>?") == tokenize("Do you ship to?")
+
+
+def test_one_shared_word_is_not_grounding():
+    chunk = Chunk("cod_policy.md", "Cash on delivery is not available for remote pin codes.", 0.47, "keyword")
+    assert not is_grounded([chunk], query="Are you hiring delivery partners?")
+    assert is_grounded([chunk], query="Is cash on delivery available for remote pin codes?")
+
+
+def test_arrived_matches_arrives():
+    assert tokenize("arrived") == tokenize("arrives") == tokenize("arrive")
+
+
+def test_coverage_counts_the_document_title():
+    chunk = Chunk("payment_methods.md", "Kirana Cart accepts UPI, debit and credit cards.", 0.4, "keyword")
+    assert is_grounded([chunk], query="Which payment methods do you accept?")
+
+
+def test_document_title_helps_keyword_search():
+    top = KeywordRetriever(KB).search("Which payment methods do you accept?", k=1)[0]
+    assert top.source == "payment_methods.md" and "accepts UPI" in top.text

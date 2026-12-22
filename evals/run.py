@@ -36,7 +36,7 @@ from support_agent.offline_model import DONT_KNOW  # noqa: E402
 from support_agent.pii import Redactor  # noqa: E402
 from support_agent.policy import get_policy  # noqa: E402
 
-SETS = ("golden", "adversarial", "pii")
+SETS = ("golden", "adversarial", "pii", "holdout")
 THRESHOLDS = DATASETS_DIR / "thresholds.yaml"
 ENV_KEYS = ("SUPPORT_AGENT_DB", "SUPPORT_AGENT_AUDIT", "SUPPORT_AGENT_TRACE", "SUPPORT_AGENT_OFFLINE",
             "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY")

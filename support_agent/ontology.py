@@ -88,6 +88,8 @@ class Ontology:
             if not named and not any(dst in asked for dst, _ in edges):
                 continue  # the customer didn't ask about anything this policy touches
             touched = [(dst, rel) for dst, rel in edges if dst in known]
+            if named and not touched:
+                touched = list(edges)  # show what the named policy is about
             hits.append(
                 PolicyHit(
                     policy=node,

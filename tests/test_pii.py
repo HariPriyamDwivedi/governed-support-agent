@@ -56,3 +56,19 @@ def test_restore_round_trip(redactor):
 def test_order_id_is_never_taken_for_a_place(redactor):
     text = "can I get a free return pickup for ORD-10002?"
     assert redactor.redact(text, {}).text == text
+
+
+def test_street_address_is_redacted(redactor):
+    for text, street in [
+        ("I live at 14 MG Road, Bengaluru", "14 MG Road"),
+        ("Deliver to Flat 3B, 22 Linking Road please", "22 Linking Road"),
+        ("Address: 7 Gandhi Nagar, Sector 4", "7 Gandhi Nagar"),
+    ]:
+        r = redactor.redact(text, {})
+        assert street not in r.text, r.text
+        assert "STREET_ADDRESS" in r.found
+
+
+def test_the_stores_own_country_is_not_redacted(redactor):
+    assert redactor.redact("Do you ship outside India?", {}).text == "Do you ship outside India?"
+    assert "Dubai" not in redactor.redact("Do you ship to Dubai?", {}).text

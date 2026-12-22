@@ -73,3 +73,14 @@ def test_a_policy_named_in_the_question_ranks_first(onto):
     found = onto.find_entities("can I get a free return pickup for my headphones?")
     hits = onto.policies_for(found, context=["gold", "metro", "electronics"])
     assert hits[0].policy == "free_express_returns"
+
+
+def test_a_named_policy_with_no_asked_links_still_shows_its_path(onto):
+    hits = onto.policies_for(onto.find_entities("What is priority support?"))
+    hit = next(h for h in hits if h.policy == "priority_support")
+    assert hit.path == ["priority_support -applies_to-> platinum"]
+
+
+def test_tier_questions_bring_in_the_tier_rules(onto):
+    hits = onto.policies_for(onto.find_entities("How do I become a Gold member?"))
+    assert "tier_upgrade" in [h.policy for h in hits]

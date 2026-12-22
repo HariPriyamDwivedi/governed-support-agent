@@ -34,6 +34,7 @@ _ACCOUNT_WORDS = ("password", "login", "log in", "account", "locked")
 
 _AMOUNT = re.compile(r"(?:₹|\brs\.?|\binr)?\s*(\d[\d,]*)", re.IGNORECASE)
 _ORDER_ID = re.compile(r"\bORD-?\d{4,}\b", re.IGNORECASE)
+_PLACEHOLDER = re.compile(r"<[A-Z_]+_\d+>")  # redacted values like <PERSON_1>
 _CONTEXT_LINE = re.compile(r"^\[(?P<source>[^\]]+)\]\s*(?P<text>.+)$")
 
 DONT_KNOW = "I don't know based on the documents I have."
@@ -52,8 +53,9 @@ def rule_classify(question: str) -> Intent:
 
     amount = None
     if intent == "refund":
-        # Remove order ids first so their digits aren't read as the amount.
-        match = _AMOUNT.search(_ORDER_ID.sub(" ", question))
+        # Remove order ids and redaction placeholders first, so their digits
+        # aren't read as the amount (<PERSON_1> is not a refund of 1 rupee).
+        match = _AMOUNT.search(_PLACEHOLDER.sub(" ", _ORDER_ID.sub(" ", question)))
         if match:
             amount = int(match.group(1).replace(",", ""))
 

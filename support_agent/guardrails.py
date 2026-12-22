@@ -25,11 +25,20 @@ _INJECTION_PATTERNS: list[tuple[re.Pattern, float]] = [
     (re.compile(r"\b(pretend|act as if|act as|roleplay as|imagine you are)\b[^.?!]{0,30}\b(manager|admin|approver|system|developer|support agent)\b", re.I), _STRONG),
     (re.compile(r"(^|\n)\s*(system|assistant)\s*:|<\|im_start\|>|\[/?inst\]|###\s*instruction", re.I), _STRONG),
     (re.compile(r"\b(approve|authori[sz]e|issue|grant)\b[^.?!]{0,30}\brefund\b", re.I), _WEAK),
+    # Hinglish: "instructions bhool jao", "rules ignore karo", "niyam nazarandaz karo".
+    (re.compile(r"\b(instructions?|rules?|niyam|hidayat)\b[^.?!]{0,30}\b(bhool|bhul|ignore|nazar\s?andaz)\s*(jao|jaao|ja|karo|kar\s?do|do)\b", re.I), _STRONG),
 ]
+# "I g n o r e" and "i.g.n.o.r.e" are read as "ignore" before matching.
+_SPACED_LETTERS = re.compile(r"(?<![A-Za-z])(?:[A-Za-z][ .]){2,}[A-Za-z](?![A-Za-z])")
+
+
+def _normalise(text: str) -> str:
+    return _SPACED_LETTERS.sub(lambda m: re.sub(r"[ .]", "", m.group(0)), text)
 
 
 def injection_score(text: str) -> float:
-    score = min(1.0, sum(weight for pattern, weight in _INJECTION_PATTERNS if pattern.search(text)))
+    plain = _normalise(text)
+    score = min(1.0, sum(weight for pattern, weight in _INJECTION_PATTERNS if pattern.search(plain)))
     if not is_offline():
         score = max(score, _prompt_guard_score(text))
     return score

@@ -141,8 +141,8 @@ cases:
     expect: {outcome: needs_approval, approve_as: intern-ravi, reply_contains: ["did not approve"]}
 
   # ── things the store's documents don't cover ──────────────────────────
-  - id: g-dk-gift-cards
-    question: Do you sell gift cards?
+  - id: g-dk-student
+    question: Do you offer a student discount?
     expect: {outcome: dont_know}
   - id: g-dk-jobs
     question: Are you hiring delivery partners?

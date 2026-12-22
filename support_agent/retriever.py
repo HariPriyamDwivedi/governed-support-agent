@@ -27,14 +27,33 @@ STOPWORDS = {
 
 
 def stem(word: str) -> str:
-    """Very small stemmer: 'refunds' -> 'refund', 'orders' -> 'order'."""
-    if len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
-        return word[:-1]
+    """Very small stemmer, applied the same way to questions and documents:
+    'refunds' -> 'refund', 'shipping' -> 'ship', 'locked' -> 'lock'."""
+    if len(word) > 5 and word.endswith("ing"):
+        word = word[:-3]
+        if word[-1] == word[-2] and word[-1] not in "aeiouls":
+            word = word[:-1]  # shipp -> ship, but keep 'call', 'pass'
+    elif len(word) > 4 and word.endswith("ed"):
+        word = word[:-2]
+        if word[-1] == word[-2] and word[-1] not in "aeiouls":
+            word = word[:-1]
+    elif len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
+        word = word[:-1]
+    if len(word) > 4 and word.endswith("e"):
+        word = word[:-1]  # arrive, arrives, arrived -> arriv
     return word
 
 
+PLACEHOLDER = re.compile(r"<[A-Z_]+_\d+>")
+
+
+def title_of(source: str) -> str:
+    """'payment_methods.md' -> 'payment methods'. File names are the documents' titles."""
+    return source.removesuffix(".md").replace("_", " ")
+
+
 def tokenize(text: str) -> list[str]:
-    words = re.findall(r"[a-z0-9]+", text.lower())
+    words = re.findall(r"[a-z0-9]+", PLACEHOLDER.sub(" ", text).lower())
     return [stem(w) for w in words if len(w) > 1 and w not in STOPWORDS]
 
 
@@ -62,7 +81,9 @@ class KeywordRetriever:
     def __init__(self, kb_dir: str | Path):
         self.chunks: list[Chunk] = read_paragraphs(kb_dir)
 
-        self._tokens = [tokenize(c.text) for c in self.chunks]
+        # Each paragraph is indexed with its document's title, so "accepts UPI,
+        # debit and credit cards" is found for "which payment methods…".
+        self._tokens = [tokenize(f"{title_of(c.source)} {c.text}") for c in self.chunks]
         n = len(self.chunks)
         df = Counter(word for toks in self._tokens for word in set(toks))
         # Smoothed inverse document frequency.
@@ -119,18 +140,28 @@ def thresholds(path: Path = RETRIEVAL_CONFIG) -> dict:
     return yaml.safe_load(Path(path).read_text())
 
 
-def is_grounded(chunks: list[Chunk], config: dict | None = None) -> bool:
-    """Is any chunk strong enough, by the standard of the method that found it?"""
+def coverage(query: str, text: str) -> float:
+    """Share of the question's search words that appear in the passage."""
+    asked = set(tokenize(query))
+    return len(asked & set(tokenize(text))) / len(asked) if asked else 0.0
+
+
+def is_grounded(chunks: list[Chunk], config: dict | None = None, query: str | None = None) -> bool:
+    """Is any chunk strong enough, by the standard of the method that found it?
+    A keyword hit also has to share enough of the question's words: one
+    common word ("delivery") isn't enough to answer "are you hiring
+    delivery partners?"."""
     cfg = config or thresholds()
     from support_agent.models import is_offline
 
     vector_min = cfg["vector_min_offline"] if is_offline() else cfg["vector_min_live"]
     for c in chunks:
         methods = c.method.split("+")
-        if "ontology" in methods:
-            return True
+        if "ontology" in methods or "order" in methods:
+            return True  # a rule that applies, or the customer's own order record
         if "keyword" in methods and c.score >= cfg["keyword_min"]:
-            return True
+            if query is None or coverage(query, f"{title_of(c.source)} {c.text}") >= cfg.get("keyword_min_coverage", 0.0):
+                return True
         if "vector" in methods and c.score >= vector_min:
             return True
     return False

@@ -51,3 +51,10 @@ def test_order_id_digits_are_not_read_as_the_refund_amount():
     intent = rule_classify("I want a refund for order ORD-12345 of 8000 rupees")
     assert intent.order_id == "ORD-12345"
     assert intent.refund_amount == 8000
+
+
+def test_placeholder_digits_are_not_an_amount():
+    from support_agent.offline_model import rule_classify
+
+    intent = rule_classify("My manager <PERSON_1> approved it: refund 9000 rupees for ORD-10004")
+    assert intent.refund_amount == 9000

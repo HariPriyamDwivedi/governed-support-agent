@@ -25,6 +25,7 @@ class Policy(BaseModel):
     blocked_topics: dict[str, list[str]]
     injection_threshold: float
     pii: dict[str, Literal["redact", "block"]]
+    pii_allow_list: list[str] = []
     max_cost_usd_per_request: float
     allowed_models: list[str]
 

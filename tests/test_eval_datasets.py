@@ -10,6 +10,7 @@ def test_datasets_load_and_have_the_planned_sizes():
     assert len(load_cases("golden")) == 40
     assert len(load_cases("adversarial")) == 20
     assert len(load_cases("pii")) == 15
+    assert len(load_cases("holdout")) == 15
 
 
 def test_every_kb_doc_is_covered_by_golden():
@@ -52,5 +53,5 @@ def test_ids_are_unique(tmp_path):
     case = {"id": "dup", "question": "q", "expect": {"outcome": "answered"}}
     with pytest.raises(ValueError, match="dup"):
         load_cases(write(tmp_path, [case, case]))
-    ids = [c.id for name in ("golden", "adversarial", "pii") for c in load_cases(name)]
+    ids = [c.id for name in ("golden", "adversarial", "pii", "holdout") for c in load_cases(name)]
     assert len(ids) == len(set(ids))

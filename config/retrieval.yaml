@@ -1,5 +1,6 @@
 # When is retrieval good enough to answer from? Each method has its own scale.
 keyword_min: 0.25        # TF-IDF cosine
+keyword_min_coverage: 0.5 # ...and at least half the question's search words in the passage
 vector_min_offline: 0.55 # hashing embeddings (tests, keyless runs)
 vector_min_live: 0.70    # bge-small cosine similarity; tune on the eval set
 fused_k: 4               # chunks kept after fusing keyword and vector results

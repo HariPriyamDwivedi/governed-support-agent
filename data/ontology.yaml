@@ -44,6 +44,7 @@ entities:
   free_express_returns:     {type: Policy, doc: gold_benefits.md, aliases: [free return, free returns, return pickup, free pickup]}
   free_express_delivery:    {type: Policy, doc: gold_benefits.md, aliases: [free express delivery, free delivery]}
   priority_support:         {type: Policy, doc: membership_tiers.md, aliases: [priority support]}
+  tier_upgrade:             {type: Policy, doc: membership_tiers.md, aliases: [membership tier, membership tiers, upgrade my membership]}
   no_perishable_returns:    {type: Policy, doc: returns_perishables.md}
   perishable_quality_claim: {type: Policy, doc: damaged_items.md, aliases: [quality claim, spoiled, rotten]}
   electronics_returns:      {type: Policy, doc: returns_electronics.md}
@@ -73,6 +74,9 @@ relations:
   - [free_express_delivery, applies_to, platinum]
   - [free_express_delivery, covers, express]
   - [priority_support, applies_to, platinum]
+  - [tier_upgrade, applies_to, silver]
+  - [tier_upgrade, applies_to, gold]
+  - [tier_upgrade, applies_to, platinum]
   # returns by category
   - [no_perishable_returns, applies_to, perishables]
   - [no_perishable_returns, excludes, return]

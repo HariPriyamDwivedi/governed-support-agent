@@ -249,3 +249,10 @@ def test_big_refund_answer_survives_the_output_check(monkeypatch):
     done = run(graph, Command(resume=APPROVE), thread)
     assert "not certain" not in done["final"]
     assert "will be processed" in done["final"]
+
+
+def test_order_status_question_answers_from_the_order():
+    result = run(build_graph(), {"question": "Where is my order ORD-10009?", "customer_id": "CUST-005"}, "g4")
+    assert result["grounded"]
+    assert any(c["method"] == "order" and "shipped" in c["text"] for c in result["chunks"])
+    assert "shipped" in result["final"]

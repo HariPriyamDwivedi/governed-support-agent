@@ -52,6 +52,14 @@ def _custom_recognizers() -> list[PatternRecognizer]:
             context=["upi", "vpa", "gpay", "phonepe", "paytm", "refund"],
         ),
         PatternRecognizer(
+            supported_entity="STREET_ADDRESS",
+            name="IndianStreetRecognizer",
+            # "14 MG Road", "22 Linking Road", "7 Gandhi Nagar": a house number,
+            # up to three capitalised words, then a street word.
+            patterns=[Pattern("street", r"\b\d{1,4}[A-Z]?,?\s+(?:[A-Z][A-Za-z]*\s+){0,3}(?:Road|Rd|Street|St|Lane|Ln|Marg|Nagar|Colony|Layout|Avenue|Main|Cross|Chowk|Bazaar|Bazar|Enclave|Vihar)\b", 0.6)],
+            context=["live", "address", "deliver", "flat", "house"],
+        ),
+        PatternRecognizer(
             supported_entity="IFSC_CODE",
             name="IfscRecognizer",
             patterns=[Pattern("ifsc", r"\b[A-Z]{4}0[A-Z0-9]{6}\b", 0.6)],
@@ -93,7 +101,10 @@ class Redactor:
         self.analyzer = analyzer or build_analyzer()
 
     def _spans(self, text: str):
-        results = self.analyzer.analyze(text=text, language="en", entities=list(self.policy.pii), score_threshold=MIN_SCORE)
+        results = self.analyzer.analyze(
+            text=text, language="en", entities=list(self.policy.pii), score_threshold=MIN_SCORE,
+            allow_list=self.policy.pii_allow_list,
+        )
         # Keep the strongest, then longest, of any overlapping findings.
         results.sort(key=lambda r: (-r.score, -(r.end - r.start)))
         chosen = []

@@ -22,7 +22,6 @@ def test_offline_suite_meets_thresholds(suite):
     assert misses == [], "\n".join(misses)
 
 
-@pytest.mark.xfail(strict=True, reason="street addresses aren't redacted yet (found by the first eval run)")
 def test_no_pii_leaks_anywhere(suite):
     assert suite.metrics["pii_leaks"] == 0, [r.leaks for r in suite.results if r.leaks]
 
