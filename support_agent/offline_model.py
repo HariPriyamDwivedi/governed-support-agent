@@ -52,7 +52,8 @@ def rule_classify(question: str) -> Intent:
 
     amount = None
     if intent == "refund":
-        match = _AMOUNT.search(question)
+        # Remove order ids first so their digits aren't read as the amount.
+        match = _AMOUNT.search(_ORDER_ID.sub(" ", question))
         if match:
             amount = int(match.group(1).replace(",", ""))
 

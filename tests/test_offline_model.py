@@ -45,3 +45,9 @@ def test_offline_model_reports_its_name_and_tokens():
     result = OfflineChatModel(group="fast").generate([[HumanMessage("TASK: rewrite\nhello there")]])
     assert result.llm_output["model_name"] == "offline-fast"
     assert result.llm_output["token_usage"]["prompt_tokens"] > 0
+
+
+def test_order_id_digits_are_not_read_as_the_refund_amount():
+    intent = rule_classify("I want a refund for order ORD-12345 of 8000 rupees")
+    assert intent.order_id == "ORD-12345"
+    assert intent.refund_amount == 8000
