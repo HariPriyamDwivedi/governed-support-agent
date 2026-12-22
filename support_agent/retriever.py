@@ -1,7 +1,8 @@
-"""A tiny TF-IDF retriever over the markdown files in docs/.
+"""Keyword search (TF-IDF) over the knowledge base, plus the helpers that
+combine it with vector search: reciprocal rank fusion and the grounding check.
 
-Each sentence (one line in the docs) is a chunk. No external services, so the
-whole project runs offline.
+A chunk is one paragraph of a document (headings are skipped). No external
+services, so it runs offline.
 """
 
 from __future__ import annotations
@@ -9,8 +10,12 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+
+import yaml
+
+RETRIEVAL_CONFIG = Path(__file__).resolve().parent.parent / "config" / "retrieval.yaml"
 
 STOPWORDS = {
     "a", "an", "the", "is", "are", "was", "to", "of", "in", "on", "for", "and",
@@ -38,16 +43,24 @@ class Chunk:
     source: str
     text: str
     score: float = 0.0
+    method: str = "keyword"  # keyword, vector, ontology, or a "+" mix after fusion
+    via: list[str] = field(default_factory=list)  # ontology path that brought it in
 
 
-class TfidfRetriever:
-    def __init__(self, docs_dir: str | Path):
-        self.chunks: list[Chunk] = []
-        for path in sorted(Path(docs_dir).glob("*.md")):
-            for line in path.read_text().splitlines():
-                line = line.strip()
-                if line and not line.startswith("#"):
-                    self.chunks.append(Chunk(source=path.name, text=line))
+def read_paragraphs(kb_dir: str | Path) -> list[Chunk]:
+    """Split every markdown file into paragraphs, skipping headings."""
+    chunks = []
+    for path in sorted(Path(kb_dir).glob("*.md")):
+        for block in re.split(r"\n\s*\n", path.read_text()):
+            text = " ".join(line.strip() for line in block.splitlines() if not line.strip().startswith("#")).strip()
+            if text:
+                chunks.append(Chunk(source=path.name, text=text))
+    return chunks
+
+
+class KeywordRetriever:
+    def __init__(self, kb_dir: str | Path):
+        self.chunks: list[Chunk] = read_paragraphs(kb_dir)
 
         self._tokens = [tokenize(c.text) for c in self.chunks]
         n = len(self.chunks)
@@ -75,3 +88,49 @@ class TfidfRetriever:
         ]
         scored.sort(key=lambda c: c.score, reverse=True)
         return [c for c in scored[:k] if c.score > 0]
+
+
+def fuse(*ranked_lists: list[Chunk], k: int = 4, rrf_k: int = 60) -> list[Chunk]:
+    """Reciprocal rank fusion: a chunk ranked high by several methods wins.
+
+    Scores from different methods aren't comparable (TF-IDF cosine vs embedding
+    similarity), so only ranks are combined. Each merged chunk keeps its best
+    raw score and lists every method that found it.
+    """
+    merged: dict[tuple[str, str], Chunk] = {}
+    rrf: dict[tuple[str, str], float] = {}
+    for ranked in ranked_lists:
+        for rank, chunk in enumerate(ranked):
+            key = (chunk.source, chunk.text)
+            rrf[key] = rrf.get(key, 0.0) + 1.0 / (rrf_k + rank + 1)
+            if key not in merged:
+                merged[key] = Chunk(chunk.source, chunk.text, chunk.score, chunk.method, list(chunk.via))
+            else:
+                m = merged[key]
+                m.score = max(m.score, chunk.score)
+                methods = m.method.split("+")
+                if chunk.method not in methods:
+                    m.method = "+".join(sorted(methods + [chunk.method], key=["keyword", "vector", "ontology"].index))
+    order = sorted(merged, key=lambda key: rrf[key], reverse=True)
+    return [merged[key] for key in order[:k]]
+
+
+def thresholds(path: Path = RETRIEVAL_CONFIG) -> dict:
+    return yaml.safe_load(Path(path).read_text())
+
+
+def is_grounded(chunks: list[Chunk], config: dict | None = None) -> bool:
+    """Is any chunk strong enough, by the standard of the method that found it?"""
+    cfg = config or thresholds()
+    from support_agent.models import is_offline
+
+    vector_min = cfg["vector_min_offline"] if is_offline() else cfg["vector_min_live"]
+    for c in chunks:
+        methods = c.method.split("+")
+        if "ontology" in methods:
+            return True
+        if "keyword" in methods and c.score >= cfg["keyword_min"]:
+            return True
+        if "vector" in methods and c.score >= vector_min:
+            return True
+    return False

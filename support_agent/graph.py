@@ -28,7 +28,7 @@ from langgraph.types import interrupt
 from support_agent.models import get_chat_model
 from support_agent.offline_model import DONT_KNOW, rule_classify
 from support_agent.prompts import ANSWER_PROMPT, CLASSIFY_PROMPT, REWRITE_PROMPT
-from support_agent.retriever import Chunk, TfidfRetriever
+from support_agent.retriever import Chunk, KeywordRetriever
 from support_agent.schemas import Intent
 
 KB_DIR = Path(__file__).resolve().parent.parent / "data" / "kb"
@@ -37,7 +37,7 @@ MAX_REWRITES = 1          # how many times we retry with a rewritten query
 REFUND_APPROVAL_LIMIT = 5000  # matches data/kb/refund_policy.md
 TROUBLE_MESSAGE = "I'm having trouble answering right now, so I've raised a ticket for you."
 
-retriever = TfidfRetriever(KB_DIR)
+retriever = KeywordRetriever(KB_DIR)
 _intent_parser = PydanticOutputParser(pydantic_object=Intent)
 
 
