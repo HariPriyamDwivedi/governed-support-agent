@@ -34,12 +34,12 @@ def test_usage_log_reads_the_live_router_path():
     from support_agent.models import build_router
 
     router = build_router({
-        "model_list": [{"model_name": "fast", "litellm_params": {"model": "groq/llama-3.1-8b-instant", "api_key": "x", "mock_response": "ok"}}],
+        "model_list": [{"model_name": "fast", "litellm_params": {"model": "groq/openai/gpt-oss-20b", "api_key": "x", "mock_response": "ok"}}],
         "router_settings": {"num_retries": 0},
     })
     log = UsageLog()
     ChatLiteLLMRouter(router=router, model_name="fast", tags=["group:fast"]).invoke("hi", config={"callbacks": [log]})
     (record,) = log.records
     assert record["group"] == "fast"
-    assert "llama-3.1-8b-instant" in record["model"]
+    assert "gpt-oss-20b" in record["model"]
     assert record["prompt_tokens"] > 0

@@ -20,10 +20,10 @@ generate --otherwise-----------------> finalize -> END
 
 Every model call goes through [LiteLLM](https://github.com/BerriAI/litellm). Nodes never name a model; they ask for a **group**, and `config/models.yaml` says what each group is:
 
-| Group | Used by | Model (Groq free tier) |
+| Group | Used by | Model (on Groq) |
 |---|---|---|
-| `fast` | classify, rewrite | `llama-3.1-8b-instant` |
-| `smart` | the answer the customer reads | `llama-3.3-70b-versatile` |
+| `fast` | classify, rewrite | `openai/gpt-oss-20b` |
+| `smart` | the answer the customer reads | `openai/gpt-oss-120b` |
 
 - If `smart` errors or times out, LiteLLM falls back to `fast`.
 - If both fail, the customer gets "I'm having trouble answering right now, so I've raised a ticket for you." instead of an error.
@@ -59,7 +59,7 @@ With no API key it runs fully offline on a built-in fake model, which is also wh
 | `support_agent/retriever.py` | Small TF-IDF retriever over `data/kb/` |
 | `config/models.yaml` | Model groups, fallbacks, retries, timeout |
 | `data/kb/` | The policy documents the agent answers from |
-| `tests/` | 27 tests, all offline |
+| `tests/` | 28 tests, all offline |
 
 ## Known limits
 

@@ -46,3 +46,12 @@ def test_router_falls_back_from_smart_to_fast():
         mock_testing_fallbacks=True,
     )
     assert reply.choices[0].message.content == "from fast"
+
+
+def test_every_configured_model_has_a_known_price():
+    # Cost tracking reads LiteLLM's price list; a retired or misspelled model id would report $0.
+    import litellm
+
+    for entry in load_model_config()["model_list"]:
+        model = entry["litellm_params"]["model"]
+        assert litellm.model_cost.get(model, {}).get("input_cost_per_token"), f"no price for {model}"
