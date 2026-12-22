@@ -94,8 +94,12 @@ It prints `OK` or the first line where the chain breaks.
 | LLM06 Excessive agency | Three narrow tools; the graph decides when they run; refund limit and approver checked inside the tool | — |
 | LLM07 System prompt leakage | Injection rules catch "show your system prompt"; prompts hold no secrets or keys | A clever paraphrase could still get the model to describe its instructions |
 | LLM08 Vector and embedding weaknesses | One Chroma collection per version of the knowledge base; only our documents are indexed | — |
-| LLM09 Misinformation | Answers must cite a given source; weak retrieval means "I don't know" and a ticket; rule paths explain each answer | Citation check is "names a source", not "the source supports this sentence" (evals in step 4) |
+| LLM09 Misinformation | Answers must cite a given source; weak retrieval means "I don't know" and a ticket; rule paths explain each answer; 90 eval cases score retrieval, rule paths and "I don't know" on every test run; `--live` adds a faithfulness judge | The citation check is still "names a source"; faithfulness is only measured live, and live numbers aren't published yet |
 | LLM10 Unbounded consumption | Per-request cost ceiling; one rewrite at most; timeouts and one retry per model call | No per-customer rate limit yet (step 5, at the API) |
+
+## Traces
+
+Traces record each node, model call and tool call with timing, tokens and cost. They only ever see redacted text, because redaction happens before the graph, and inputs and outputs are cut to 300 characters. The eval suite checks every trace file for the personal data in its cases. With Langfuse keys set, the same redacted spans go to Langfuse; nothing else leaves the machine.
 
 ## Secrets
 

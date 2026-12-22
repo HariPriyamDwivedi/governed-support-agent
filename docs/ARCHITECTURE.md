@@ -1,6 +1,6 @@
 # Architecture
 
-_Describes the code as of step 3 (guardrails, PII redaction, governance). Updated as each step lands._
+_Describes the code as of step 4 (evals and tracing). Updated as each step lands._
 
 ## In two lines
 
@@ -14,7 +14,8 @@ A LangGraph graph answers customer-support questions for a fictional store, usin
                                      ▼
 ┌──────────────────────────── agent.py (SupportAgent) ──────────────────────────────────┐
 │ pii.Redactor: Presidio + spaCy ─► card? stop ─► "<PHONE_NUMBER_1>" (mapping in memory) │
-│ callbacks: BudgetGuard (cost ceiling), UsageLog      audit.AuditLog: hash-chained JSONL │
+│ callbacks: BudgetGuard (cost ceiling), UsageLog, tracer (Langfuse or local JSONL)     │
+│ audit.AuditLog: hash-chained JSONL, each request carrying its trace_id                │
 └──────────────────────┬─────────────────────────────────────────────▲──────────────────┘
                        │ redacted question, customer_id               │ final → restore PII
                        ▼                                              │
@@ -43,6 +44,8 @@ A LangGraph graph answers customer-support questions for a fictional store, usin
 | `guardrails.py` | `injection_score()`, `blocked_topic()`, `check_answer()` |
 | `policy.py` | `Policy` (Pydantic, no unknown keys), `get_policy()` |
 | `audit.py`, `budget.py` | `AuditLog.record/verify`, CLI; `BudgetGuard` callback |
+| `tracing.py` | `LocalTracer` (graph / node / llm / tool spans), `make_tracer()` picks Langfuse when keys are set |
+| `evals/` | `datasets.py` (strict case schema), `run.py` (one fresh DB, checkpoint, audit and trace per case), `scoring.py`, `thresholds.yaml` |
 | `graph.py` | State, the ten nodes, the routing functions, `build_graph()`, `make_checkpointer()` |
 | `retriever.py` | Paragraph chunks; TF-IDF search; `fuse()` (reciprocal rank fusion); `is_grounded()` |
 | `vector_store.py` | Chroma collection per version of the knowledge base; cosine similarity search |
@@ -75,6 +78,8 @@ Question from customer CUST-003: "Can I return the vegetables from ORD-10003? Ca
    - An unknown order gets "I couldn't find order …", and a ticket is flagged with no model call.
 6. **guard_output**: the answer names `returns_perishables.md`, has no raw personal data, and promises no refund, so it passes. Otherwise it becomes "I'm not certain about that…" plus a ticket.
 7. **approval** (only for refunds above the limit): `interrupt()`. The graph is saved to SQLite and resumed with `{"decision", "approver"}`. An approver not in the policy counts as a rejection.
+_Also in retrieve:_ the customer's own order becomes one more context passage, last, so the answer can say "ORD-10003 was delivered on…" and "where is my order?" has something to answer from.
+
 8. **finalize**: opens a ticket if one is flagged. After an approval, it records a refund request with the approver's id.
 9. **SupportAgent**: writes `model_call`, `tool` and `reply` audit lines, swaps `<PHONE_NUMBER_1>` back to the customer's number, and returns the reply.
 
@@ -111,6 +116,16 @@ Question from customer CUST-003: "Can I return the vegetables from ORD-10003? Ca
 **SQLite checkpointer, not Postgres.** It survives a restart with no server to run. Postgres (`langgraph-checkpoint-postgres`) is the swap for several workers (step 5).
 
 **Policy in YAML with a strict schema.** Rules that compliance or ops might change live in one reviewed file, not scattered constants. Pydantic rejects unknown keys, so `refund_aproval_limit` fails at startup instead of silently falling back to a default.
+
+**Langfuse, with a local JSONL fallback, not LangSmith or Phoenix.** Langfuse is open source, can be self-hosted (a client's data can stay in their cloud), has a free cloud tier and a LangChain callback. LangSmith is the most polished for LangChain, but it's a hosted product, and self-hosting needs an enterprise plan. Phoenix (Arize) is open source and OpenTelemetry-based, a fine choice too; Langfuse's prompt management and session view fit a support agent better. The local tracer means tracing works with no account at all, and it lets the eval suite check traces for leaked personal data.
+
+**Our own scorer, not Ragas or DeepEval.** Most of what matters here is deterministic: was the right document retrieved, did the right rule path fire, was the attack blocked, did a value leak? Those are set lookups, cheap, exact and repeatable. Ragas and DeepEval mostly score with an LLM judge, which costs money, varies run to run, and can't run in a free offline test. The one judged metric, faithfulness, is live-only and uses a plain YES/NO prompt. Ragas's faithfulness metric would be the drop-in upgrade.
+
+**Offline evals gate every change; live evals measure quality.** Offline, the fake model makes runs free and identical, so the suite can live in the tests. It can't judge writing, so offline checks whether the fact the answer needs was in the context. `--live` checks the real answer and adds the judge.
+
+**A held-out set.** The golden, adversarial and PII sets found the bugs that were then fixed, so their 100% says little on its own. The held-out set was written after the fixes and is never tuned against. Its 11 of 15 is the honest number, and its failures stay listed.
+
+**Judge bias.** The judge is the same model that wrote the answer (`smart`), which tends to approve its own style. Fine for a trend line; for a number a client relies on, use a different model family as judge and spot-check by hand.
 
 ## Known limits
 
