@@ -10,6 +10,7 @@ sees it; the reply puts your own values back.
 
 from __future__ import annotations
 
+import os
 import sys
 import uuid
 
@@ -18,6 +19,7 @@ from dotenv import load_dotenv
 from support_agent.agent import SupportAgent
 from support_agent.graph import ROOT, make_checkpointer
 from support_agent.models import is_offline
+from support_agent.tracing import flush, langfuse_enabled
 
 
 def main() -> None:
@@ -44,6 +46,9 @@ def main() -> None:
 
     print("\nAgent saw:", agent.state(thread).get("question", "(nothing: blocked before the agent)"))
     print("Reply:    ", reply.text)
+
+    print("\nTrace:    ", agent.last_trace_id, "(Langfuse)" if langfuse_enabled() else f"({os.environ.get('SUPPORT_AGENT_TRACE', '.traces/traces.jsonl')})")
+    flush()
 
     usage = agent.last_usage
     if usage and usage.records:

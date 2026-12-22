@@ -11,6 +11,7 @@ works; its reply just shows placeholders instead of the customer's values.
 
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass
 from typing import Any, Literal, Optional
 
@@ -22,6 +23,7 @@ from support_agent.graph import TROUBLE_MESSAGE, build_graph
 from support_agent.pii import Redactor, restore
 from support_agent.policy import get_policy
 from support_agent.tools import create_ticket
+from support_agent.tracing import make_tracer
 from support_agent.usage import UsageLog
 
 BLOCKED_PII_MESSAGE = (
@@ -54,16 +56,28 @@ class SupportAgent:
         self.max_cost_usd = policy.max_cost_usd_per_request if max_cost_usd is None else max_cost_usd
         self._mappings: dict[str, dict[str, str]] = {}
         self.last_usage: Optional[UsageLog] = None
+        self.last_trace_id: Optional[str] = None
+
+    def _new_trace(self) -> str:
+        self.last_trace_id = uuid.uuid4().hex
+        return self.last_trace_id
 
     def _config(self, thread_id: str, callbacks: list[Any] | None) -> dict:
         self.last_usage = UsageLog()
         guard = BudgetGuard(self.max_cost_usd, self.last_usage)
-        return {"configurable": {"thread_id": thread_id}, "callbacks": [guard, self.last_usage, *(callbacks or [])]}
+        tracer = make_tracer(self.last_trace_id or self._new_trace())
+        return {
+            "configurable": {"thread_id": thread_id},
+            "callbacks": [guard, self.last_usage, tracer, *(callbacks or [])],
+            "metadata": {"langfuse_session_id": thread_id, "langfuse_tags": ["support-agent"]},
+            "run_name": "support_agent",
+        }
 
     def ask(self, question: str, customer_id: str, thread_id: str, callbacks: list[Any] | None = None) -> Reply:
         redaction = self.redactor.redact(question, self._mappings.get(thread_id, {}))
         self.audit.record(
-            "request", thread_id, customer_id=customer_id, question_chars=len(question), pii=redaction.found
+            "request", thread_id, customer_id=customer_id, question_chars=len(question), pii=redaction.found,
+            trace_id=self._new_trace(),
         )
         if redaction.blocked:
             self.audit.record("blocked", thread_id, reason="pii:" + ",".join(redaction.blocked))
@@ -72,6 +86,7 @@ class SupportAgent:
         return self._run(thread_id, {"question": redaction.text, "customer_id": customer_id}, callbacks)
 
     def decide(self, thread_id: str, decision: str, approver: str, callbacks: list[Any] | None = None) -> Reply:
+        self._new_trace()
         reply = self._run(thread_id, Command(resume={"decision": decision, "approver": approver}), callbacks)
         state = self.state(thread_id)
         self.audit.record(
