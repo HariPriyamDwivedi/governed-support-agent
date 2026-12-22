@@ -1,6 +1,6 @@
 # Architecture
 
-_Describes the code as of step 4 (evals and tracing). Updated as each step lands._
+_Describes the code as of step 5 (API, Docker and CI)._
 
 ## In two lines
 
@@ -9,7 +9,7 @@ A LangGraph graph answers customer-support questions for a fictional store, usin
 ## The pieces
 
 ```
-                               run.py / tests
+      api.py (FastAPI): token → who; rate limit; own conversations only      run.py / evals / tests
                                      │ ask(question, customer_id, thread_id) / decide(thread_id, decision, approver)
                                      ▼
 ┌──────────────────────────── agent.py (SupportAgent) ──────────────────────────────────┐
@@ -39,7 +39,9 @@ A LangGraph graph answers customer-support questions for a fictional store, usin
 
 | File | Job |
 |---|---|
-| `agent.py` | `SupportAgent`: redact → graph → restore; audit events; budget stop |
+| `api.py` | `create_app()`: `/chat`, `/approvals/{thread_id}`, `/health`; errors without details |
+| `auth.py`, `ratelimit.py` | HMAC tokens `issue()` / `verify()`; sliding-window `RateLimiter` |
+| `agent.py` | `SupportAgent`: redact → graph → restore; audit events; budget stop; one request at a time per conversation |
 | `pii.py` | `Redactor` (Presidio, spaCy `en_core_web_sm`, Indian + custom recognizers), `restore()` |
 | `guardrails.py` | `injection_score()`, `blocked_topic()`, `check_answer()` |
 | `policy.py` | `Policy` (Pydantic, no unknown keys), `get_policy()` |
@@ -127,9 +129,26 @@ _Also in retrieve:_ the customer's own order becomes one more context passage, l
 
 **Judge bias.** The judge is the same model that wrote the answer (`smart`), which tends to approve its own style. Fine for a trend line; for a number a client relies on, use a different model family as judge and spot-check by hand.
 
+**State is reset at the start of every turn.** The checkpointer keeps graph state between questions, which is what lets a refund wait for days. It also meant that an approval from one question was still set for the next, so a second refund was recorded under a manager who never saw it. `guard_input` now clears everything a turn works out for itself (`FRESH_TURN`). The evals missed this because each case was a single question; `tests/test_conversations.py` covers several turns.
+
+**One request at a time per conversation, many conversations at once.** Endpoints run in a thread pool. Each run has its own trace and cost record, and a lock per conversation means two managers approving together produce one refund and one 409. A question asked while a refund waits gets the "waiting" reply instead of quietly dropping the refund.
+
+**FastAPI, not Flask or LangServe.** Request and response shapes are Pydantic models, so bad input is refused before any code runs and `/docs` comes free. Flask would need that added. LangServe exposes a chain directly, which is the wrong shape here: this API has to hide the graph's state, not publish it.
+
+**Small HMAC tokens, not JWT or OAuth.** The service only needs "who is this, and are they a customer or an approver?", so a signed `{sub, role, exp}` is enough, with one algorithm and nothing to configure wrongly. It stands in for the shop's own login. In production, `verify()` becomes a check of the identity provider's JWTs (issuer, audience, rotating keys) and nothing else changes. The token says who an approver is; `policy.yaml` says whether they may approve today, so removing someone takes effect without waiting for tokens to expire. Cost: no way to revoke a single customer token before it expires (24 hours).
+
+**404, not 403, for someone else's conversation.** A 403 would confirm that it exists. Conversation ids are random and made by the server.
+
+**In-memory rate limit and placeholders, so one worker.** Simple, and right for a demo. With several workers each would count separately, and a reply could land on a worker without the placeholder mapping. The step up is Redis for both, with the mapping encrypted and short-lived, and Postgres for the checkpointer and tickets.
+
+**A lockfile with hashes, and CI builds the image.** `requirements.lock` pins every package, including the indirect ones, and pip refuses a file whose hash differs. CI builds the same image from it and runs a real refund through the running container, because static checks can't tell whether it starts. GitHub Actions are pinned to commits, since a tag can be moved.
+
+**Reviewed exceptions, not a muted audit.** The first audit found 14 entries in ChromaDB, orjson and Pillow, none with a fix released. Each was checked: ChromaDB's are in its HTTP server, which never runs here; nothing in a request calls orjson; Pillow's is in an image feature. They're ignored one by one, by id and with the reason, so a new advisory still fails the build.
+
 ## Known limits
 
-- The customer id is passed in by the caller. A real deployment takes it from the login session.
+- The service issues its own demo tokens; a real deployment verifies its identity provider's.
+- One process only (see above). Nobody is notified when a refund is waiting or decided.
 - spaCy's small model misses some names (a first name on its own). Prompt Guard hasn't been run against the real Groq API.
 - The audit chain detects edits, not a full rewrite; production needs append-only storage.
 - `vector_min_live` (0.70) is a starting guess for bge-small. It needs tuning on an eval set.

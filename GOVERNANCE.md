@@ -14,6 +14,7 @@ One file, [`config/policy.yaml`](config/policy.yaml), reviewed like code. It is 
 | Prompt-injection score that blocks | `injection_threshold` | 0.5 |
 | Per type of personal data: redact or block | `pii` | card numbers block; everything else is redacted |
 | Most a single request may spend on models | `max_cost_usd_per_request` | $0.02 |
+| Requests per customer per minute, longest question, token lifetime | `api` | 20, 2,000 characters, 24 hours |
 | Models that may be configured at all | `allowed_models` | the three Groq models in `config/models.yaml` |
 
 ## What happens to personal data
@@ -55,8 +56,10 @@ A failed check replaces the answer with "I'm not certain about that, so I've rai
 
 ## Who can do what
 
+- The caller's identity comes from a signed, expiring token, never from the message. A customer can only see and continue their own conversations.
+- An approval covers one refund. It is cleared when the next question starts, and a refund can only be decided once, even if two approvers answer together.
 - A customer only ever sees their own orders. An order that belongs to someone else gets exactly the same reply as an order that doesn't exist, so the agent can't be used to find out whether an order id is real.
-- Big refunds pause the graph (LangGraph `interrupt`). Only someone listed as an approver can approve; anyone else counts as a rejection and is recorded with their id. The refund request stores who approved it.
+- Big refunds pause the graph (LangGraph `interrupt`). Only someone listed as an approver can approve. Over HTTP anyone else is refused and the refund keeps waiting; in the terminal demo they count as a rejection and are recorded with their id. The refund request stores who approved it.
 - `request_refund` checks the approver against the policy itself, so even a buggy caller can't skip approval.
 - Tools are called by graph nodes on clear triggers, never chosen by the model.
 
@@ -88,14 +91,14 @@ It prints `OK` or the first line where the chain breaks.
 |---|---|---|
 | LLM01 Prompt injection | Rules + Prompt Guard before any model call; tools aren't model-chosen; refunds need a named approver whatever the model says | Rules miss new phrasings; injection inside retrieved documents isn't scanned (the documents are ours) |
 | LLM02 Sensitive information disclosure | Redaction before the graph; output PII check; order lookups scoped to the customer; audit holds counts only | spaCy's small model misses some names (a lone first name); a placeholder mapping lives in process memory |
-| LLM03 Supply chain | Dependencies pinned in `pyproject.toml`; the spaCy model pinned by URL and version; model allow-list | No lockfile with hashes or SBOM yet (step 5) |
+| LLM03 Supply chain | Every dependency, the spaCy model included, locked with hashes; audited for known vulnerabilities on every push and weekly; GitHub Actions pinned to commits; model allow-list | No SBOM or image signing. 14 audit entries with no fix available are accepted, with reasons, in `scripts/audit-ignore.txt` |
 | LLM04 Data and model poisoning | The knowledge base and ontology are files in this repo, changed only by review | No signing of the knowledge base |
 | LLM05 Improper output handling | Output checks before anything is shown; the reply is plain text, never run or rendered as HTML | — |
 | LLM06 Excessive agency | Three narrow tools; the graph decides when they run; refund limit and approver checked inside the tool | — |
 | LLM07 System prompt leakage | Injection rules catch "show your system prompt"; prompts hold no secrets or keys | A clever paraphrase could still get the model to describe its instructions |
 | LLM08 Vector and embedding weaknesses | One Chroma collection per version of the knowledge base; only our documents are indexed | — |
 | LLM09 Misinformation | Answers must cite a given source; weak retrieval means "I don't know" and a ticket; rule paths explain each answer; 90 eval cases score retrieval, rule paths and "I don't know" on every test run; `--live` adds a faithfulness judge | The citation check is still "names a source"; faithfulness is only measured live, and live numbers aren't published yet |
-| LLM10 Unbounded consumption | Per-request cost ceiling; one rewrite at most; timeouts and one retry per model call | No per-customer rate limit yet (step 5, at the API) |
+| LLM10 Unbounded consumption | Per-request cost ceiling; a request limit per customer; a question length limit; one rewrite at most; timeouts and one retry per model call | The rate limit is per process and there's no daily spending cap |
 
 ## Traces
 
@@ -112,5 +115,5 @@ Traces record each node, model call and tool call with timing, tokens and cost. 
 - The hash chain catches edits to the file, not someone who rewrites the whole file and recomputes every hash. In production, ship the lines to append-only storage (for example S3 with Object Lock) or a write-once log service.
 - The Prompt Guard path is wired and falls back to rules on any error, but it hasn't been run against the real Groq API; the tests cover the rules.
 - The refund amount isn't checked against the order total yet.
-- There's no per-customer rate limit; that belongs in the API layer (step 5).
-- Customer identity is passed in by the caller; real deployments take it from the login session.
+- The service issues its own demo tokens. A real deployment verifies its identity provider's, and needs a way to revoke one early.
+- The service runs as one process, and rate limits reset when it restarts.

@@ -1,8 +1,10 @@
 # Governed support agent
 
-A customer-support agent built with LangGraph, being grown step by step into something you could put in front of a client's customers: model routing, guardrails, PII redaction, an audit trail and evals.
+[![CI](https://github.com/HariPriyamDwivedi/governed-support-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/HariPriyamDwivedi/governed-support-agent/actions/workflows/ci.yml)
 
-**Status: steps 1–4 of 5 done (model layer; knowledge base, retrieval and tools; guardrails, PII redaction and governance; evals and tracing).** See [the design](docs/design/2026-12-21-governed-support-agent-design.md) for where it's going, [ARCHITECTURE.md](docs/ARCHITECTURE.md) for how it works and why, and [GOVERNANCE.md](GOVERNANCE.md) for the rules it enforces.
+A customer-support agent built with LangGraph and grown step by step into something you could put in front of a client's customers: model routing, guardrails, PII redaction, an audit trail, evals, and an HTTP service that starts with one command.
+
+Built in five steps: model layer; knowledge base, retrieval and tools; guardrails, PII redaction and governance; evals and tracing; API, Docker and CI. See [the design](docs/design/2026-12-21-governed-support-agent-design.md) for the plan it followed, [ARCHITECTURE.md](docs/ARCHITECTURE.md) for how it works and why, and [GOVERNANCE.md](GOVERNANCE.md) for the rules it enforces.
 
 ## What it does today
 
@@ -22,6 +24,54 @@ grade --weak--> rewrite -> retrieve        (one retry)
 generate -> guard_output --refund > 5000--> approval -> finalize -> END
             guard_output --otherwise-----------------> finalize -> END
 ```
+
+## Run the service
+
+```bash
+docker compose up --build
+```
+
+It needs no keys: without a `.env` it uses the offline fake model. Put a `GROQ_API_KEY` in `.env` to go live. The API listens on `127.0.0.1:8000`, with interactive docs at `/docs`.
+
+Callers prove who they are with a signed token. Make demo ones for a customer and for an approver:
+
+```bash
+CUSTOMER=$(docker compose exec -T api python -m support_agent.auth issue CUST-004)
+MANAGER=$(docker compose exec -T api python -m support_agent.auth issue mgr-asha --approver)
+```
+
+Ask for a big refund. The reply says `"status": "needs_approval"` and gives a `thread_id`:
+
+```bash
+curl -s localhost:8000/chat -H "Authorization: Bearer $CUSTOMER" -H "Content-Type: application/json" \
+  -d '{"question": "I want a refund of 8000 rupees for ORD-10004"}'
+```
+
+Look at it and approve it as the manager, then read the outcome as the customer:
+
+```bash
+THREAD=paste-the-thread-id
+curl -s localhost:8000/approvals/$THREAD -H "Authorization: Bearer $MANAGER"
+curl -s localhost:8000/approvals/$THREAD -H "Authorization: Bearer $MANAGER" -H "Content-Type: application/json" \
+  -d '{"decision": "approve"}'
+curl -s localhost:8000/chat/$THREAD -H "Authorization: Bearer $CUSTOMER"
+```
+
+| Endpoint | Who | What |
+|---|---|---|
+| `POST /chat` | customer | Ask; send `thread_id` to continue a conversation |
+| `GET /chat/{thread_id}` | customer | The latest reply, for example after an approval |
+| `GET /approvals/{thread_id}` | approver | The refund that's waiting: order, amount, redacted question |
+| `POST /approvals/{thread_id}` | approver | `approve` or `reject` |
+| `GET /health` | anyone | Up, live or offline, policy version |
+
+What it refuses: a bad or expired token (401), a customer approving a refund (403), someone else's conversation (404, the same as one that doesn't exist), approving something that isn't waiting (409), and more than 20 requests a minute from one customer (429). Errors never include the question or a stack trace.
+
+The image runs as a non-root user on a read-only file system, with no Linux capabilities. Its state lives in one volume.
+
+**CI** runs on every push: the tests, the eval gate, a secret scan of the whole history, an audit of the locked dependencies, and a build of the image followed by a real refund through it (`scripts/smoke.sh`). The audit also runs weekly. Advisories that were checked and don't apply are listed with reasons in `scripts/audit-ignore.txt`; anything new fails.
+
+To update dependencies: `uv pip compile pyproject.toml --generate-hashes --universal --python-version 3.13 -o requirements.lock --upgrade`.
 
 ## Eval results
 
@@ -103,11 +153,11 @@ Every model call goes through [LiteLLM](https://github.com/BerriAI/litellm). Nod
 
 - If `smart` errors or times out, LiteLLM falls back to `fast`.
 - If both fail, the customer gets "I'm having trouble answering right now, so I've raised a ticket for you." and a ticket is opened.
-- If the classify step gets back JSON it can't parse, it falls back to simple rules.
+- If the classify step fails or gets back JSON it can't parse, it falls back to simple rules.
 - A question with nothing to answer from, an empty question or an unknown order costs no answer-model call.
 - Every call is logged with its group, model, tokens, time and cost (`support_agent/usage.py`), and the demo prints them.
 
-## Run it
+## Run it from the terminal
 
 ```bash
 python3 -m venv .venv
@@ -130,6 +180,8 @@ The demo prints what the agent actually saw (with placeholders) next to the repl
 
 | Path | What it is |
 |---|---|
+| `support_agent/api.py` | The HTTP service |
+| `support_agent/auth.py`, `ratelimit.py` | Signed tokens and the command that issues them; per-customer request limit |
 | `support_agent/agent.py` | `SupportAgent`: redact, run the graph, restore, audit. What callers use |
 | `support_agent/pii.py` | Presidio redaction with Indian recognizers; placeholders and restore |
 | `support_agent/guardrails.py` | Injection score, blocked topics, answer checks |
@@ -150,11 +202,16 @@ The demo prints what the agent actually saw (with placeholders) next to the repl
 | `config/` | Policy; model groups and fallbacks; retrieval thresholds |
 | `data/kb/`, `data/ontology.yaml`, `data/orders.json` | The fictional store's policies, ontology and orders |
 | `GOVERNANCE.md` | The rules, the PII flow, the audit log, OWASP LLM Top 10 mapping |
-| `tests/` | 159 tests, all offline, including the eval gate |
+| `Dockerfile`, `docker-compose.yml`, `requirements.lock` | The image, how to run it, and hash-pinned dependencies |
+| `.github/workflows/ci.yml`, `scripts/` | CI, the dependency audit and the smoke test |
+| `tests/` | 190 tests, all offline, including the eval gate |
 
 ## Known limits
 
-- The customer id is passed in by the caller; a real deployment takes it from login.
+- The service issues its own demo tokens; a real deployment verifies the ones its login system issues.
+- It runs as one process, because placeholders and request counts are in memory. Several workers need a shared store such as Redis, and Postgres instead of SQLite.
+- Nobody is notified when a refund is waiting or decided: the approver needs the thread id, and the customer has to ask `GET /chat/{thread_id}`.
+- The eval cases are one question each. Behaviour across several turns is covered by unit tests (`tests/test_conversations.py`), not scored.
 - Live eval numbers aren't published yet, and the Langfuse path has only been tested for handler selection, not against a live project.
 - Offline matching is word-based, so paraphrases ("pay in cash when the parcel comes") can miss; the live embedding model is meant to catch those.
 - spaCy's small model misses some names, for example a first name on its own.
