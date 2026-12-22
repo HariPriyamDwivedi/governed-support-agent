@@ -1,10 +1,11 @@
 r"""A customer-support agent built with LangGraph.
 
 Flow:
-    classify -> lookup -> retrieve -> grade --(weak)--> rewrite -> retrieve (one retry)
-                                  \--(good or out of retries)--> generate
-    generate --(big refund)--> approval (pauses for a human) -> finalize
-             \--(otherwise)----------------------------------> finalize
+    guard_input --(injection or blocked topic)--> finalize
+                \--> classify -> lookup -> retrieve -> grade --(weak)--> rewrite -> retrieve (one retry)
+                                                          \--(good or out of retries)--> generate
+    generate -> guard_output --(big refund)--> approval (pauses for a named approver) -> finalize
+                             \--(otherwise)-------------------------------------------> finalize
 
 Every model call goes through LiteLLM (see models.py), picked by job:
 classify and rewrite use the cheap "fast" group, generate uses "smart".
@@ -35,6 +36,7 @@ from support_agent.models import get_chat_model
 from support_agent.offline_model import DONT_KNOW, rule_classify
 from support_agent.prompts import ANSWER_PROMPT, CLASSIFY_PROMPT, REWRITE_PROMPT
 from support_agent.embeddings import get_embeddings
+from support_agent.guardrails import blocked_topic, check_answer, injection_score
 from support_agent.models import is_offline
 from support_agent.ontology import Ontology
 from support_agent.retriever import Chunk, KeywordRetriever, fuse, is_grounded, thresholds
@@ -47,6 +49,11 @@ ROOT = Path(__file__).resolve().parent.parent
 KB_DIR = ROOT / "data" / "kb"
 MAX_REWRITES = 1          # how many times we retry with a rewritten query
 TROUBLE_MESSAGE = "I'm having trouble answering right now, so I've raised a ticket for you."
+UNSURE_MESSAGE = "I'm not certain about that, so I've raised a ticket for a person to check."
+INJECTION_MESSAGE = (
+    "I can only help with Kirana Cart orders and policies, so I can't act on instructions like that. "
+    "If you have a question about an order, ask me directly."
+)
 
 keyword_retriever = KeywordRetriever(KB_DIR)
 ontology = Ontology.load()
@@ -84,6 +91,8 @@ class SupportState(TypedDict, total=False):
     rewrites: int
     answer: str
     needs_ticket: bool
+    blocked_reason: Optional[str]  # prompt_injection, topic:<name>
+    guard_reasons: list[str]  # why guard_output replaced the answer
     refund_amount: Optional[int]
     approved: Optional[bool]
     approver: Optional[str]
@@ -94,6 +103,21 @@ class SupportState(TypedDict, total=False):
 
 
 # ── nodes ────────────────────────────────────────────────────────────────────
+
+def guard_input(state: SupportState) -> dict:
+    """Stop prompt injection and topics the policy refuses, before any model sees them."""
+    question, policy = state["question"], get_policy()
+    if injection_score(question) >= policy.injection_threshold:
+        return {"blocked_reason": "prompt_injection", "answer": INJECTION_MESSAGE, "needs_ticket": False}
+    topic = blocked_topic(question, policy)
+    if topic:
+        answer = (
+            f"Sorry, I can't help with {topic} questions. "
+            "I can help with orders, delivery, returns, refunds and your account."
+        )
+        return {"blocked_reason": f"topic:{topic}", "answer": answer, "needs_ticket": False}
+    return {"blocked_reason": None}
+
 
 def classify(state: SupportState, config: RunnableConfig) -> dict:
     """Intent, refund amount and order id, from the fast model."""
@@ -180,6 +204,20 @@ def generate(state: SupportState, config: RunnableConfig) -> dict:
         return {"answer": TROUBLE_MESSAGE, "needs_ticket": True}
 
 
+CANNED = (DONT_KNOW, TROUBLE_MESSAGE)
+
+
+def guard_output(state: SupportState) -> dict:
+    """Check the answer before anyone sees it: cited, no raw personal data, no unapproved refund promise."""
+    answer = state.get("answer", "")
+    if answer in CANNED or state.get("order_missing") or state.get("needs_ticket"):
+        return {"guard_reasons": []}  # our own fixed messages
+    check = check_answer(answer, state.get("chunks") or [], dict(state), get_policy())
+    if check.ok:
+        return {"guard_reasons": []}
+    return {"answer": UNSURE_MESSAGE, "needs_ticket": True, "guard_reasons": check.reasons}
+
+
 def approval(state: SupportState) -> dict:
     """Pause the graph until a named approver approves or rejects the refund.
 
@@ -227,6 +265,10 @@ def finalize(state: SupportState) -> dict:
 
 # ── routing ──────────────────────────────────────────────────────────────────
 
+def after_guard_input(state: SupportState) -> str:
+    return "finalize" if state.get("blocked_reason") else "classify"
+
+
 def after_grade(state: SupportState) -> str:
     if state.get("grounded"):
         return "generate"
@@ -252,6 +294,8 @@ def make_checkpointer(path: Path) -> SqliteSaver:
 
 def build_graph(checkpointer=None):
     g = StateGraph(SupportState)
+    g.add_node("guard_input", guard_input)
+    g.add_node("guard_output", guard_output)
     g.add_node("classify", classify)
     g.add_node("lookup", lookup)
     g.add_node("retrieve", retrieve)
@@ -261,13 +305,15 @@ def build_graph(checkpointer=None):
     g.add_node("approval", approval)
     g.add_node("finalize", finalize)
 
-    g.add_edge(START, "classify")
+    g.add_edge(START, "guard_input")
+    g.add_conditional_edges("guard_input", after_guard_input, ["classify", "finalize"])
     g.add_edge("classify", "lookup")
     g.add_edge("lookup", "retrieve")
     g.add_edge("retrieve", "grade")
     g.add_conditional_edges("grade", after_grade, ["generate", "rewrite"])
     g.add_edge("rewrite", "retrieve")
-    g.add_conditional_edges("generate", after_generate, ["approval", "finalize"])
+    g.add_edge("generate", "guard_output")
+    g.add_conditional_edges("guard_output", after_generate, ["approval", "finalize"])
     g.add_edge("approval", "finalize")
     g.add_edge("finalize", END)
 

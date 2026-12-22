@@ -19,7 +19,7 @@ from langchain_core.language_models import BaseChatModel
 from litellm import Router
 
 CONFIG_PATH = Path(__file__).resolve().parent.parent / "config" / "models.yaml"
-GROUPS = ("fast", "smart")
+GROUPS = ("fast", "smart", "guard")
 
 Group = Literal["fast", "smart"]
 

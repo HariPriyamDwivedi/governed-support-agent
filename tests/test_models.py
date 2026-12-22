@@ -3,10 +3,10 @@ import pytest
 from support_agent.models import build_router, get_chat_model, is_offline, load_model_config
 
 
-def test_config_defines_fast_and_smart_with_fallback():
+def test_config_defines_fast_smart_guard_with_fallback():
     cfg = load_model_config()
     names = {m["model_name"] for m in cfg["model_list"]}
-    assert names == {"fast", "smart"}
+    assert names == {"fast", "smart", "guard"}
     assert {"smart": ["fast"]} in cfg["router_settings"]["fallbacks"]
 
 

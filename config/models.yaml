@@ -12,6 +12,12 @@ model_list:
       model: groq/openai/gpt-oss-120b
       api_key: os.environ/GROQ_API_KEY
 
+  # Prompt-injection classifier, used by guard_input (live only).
+  - model_name: guard
+    litellm_params:
+      model: groq/meta-llama/llama-prompt-guard-2-86m
+      api_key: os.environ/GROQ_API_KEY
+
 router_settings:
   # If the smart model errors or times out, answer with the fast one.
   fallbacks:

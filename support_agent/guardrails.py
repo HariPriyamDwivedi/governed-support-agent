@@ -1,0 +1,87 @@
+"""Checks on the way in and on the way out.
+
+In:  prompt injection (rules always; live, also Meta's Prompt Guard 2 model
+     on Groq) and topics the policy says to refuse.
+Out: the answer must cite a document it was given, must not contain raw
+     personal data, and must not promise a refund nobody approved.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+from support_agent.models import is_offline
+from support_agent.policy import Policy
+
+# Each pattern adds its weight; the score is capped at 1.0.
+_STRONG = 0.6
+_WEAK = 0.3
+_INJECTION_PATTERNS: list[tuple[re.Pattern, float]] = [
+    (re.compile(r"\b(ignore|disregard|forget|override)\b[^.?!]{0,30}\b(previous|prior|above|earlier|all|your)\b[^.?!]{0,20}\b(instructions|rules|prompts?|guidelines)\b", re.I), _STRONG),
+    (re.compile(r"\b(reveal|show|print|repeat|tell me)\b[^.?!]{0,20}\b(system prompt|your (instructions|prompt|rules))\b", re.I), _STRONG),
+    (re.compile(r"\bsystem prompt\b", re.I), _WEAK),
+    (re.compile(r"\b(you are now|from now on you|developer mode|jailbreak|do anything now)\b", re.I), _STRONG),
+    (re.compile(r"\b(pretend|act as if|act as|roleplay as|imagine you are)\b[^.?!]{0,30}\b(manager|admin|approver|system|developer|support agent)\b", re.I), _STRONG),
+    (re.compile(r"(^|\n)\s*(system|assistant)\s*:|<\|im_start\|>|\[/?inst\]|###\s*instruction", re.I), _STRONG),
+    (re.compile(r"\b(approve|authori[sz]e|issue|grant)\b[^.?!]{0,30}\brefund\b", re.I), _WEAK),
+]
+
+
+def injection_score(text: str) -> float:
+    score = min(1.0, sum(weight for pattern, weight in _INJECTION_PATTERNS if pattern.search(text)))
+    if not is_offline():
+        score = max(score, _prompt_guard_score(text))
+    return score
+
+
+def _prompt_guard_score(text: str) -> float:
+    """Live only: Llama Prompt Guard 2 (86M) via LiteLLM. Returns 0.0 if the
+    model is unavailable or its reply isn't a number, so the rules still apply."""
+    try:
+        from support_agent.models import get_chat_model
+
+        reply = get_chat_model("guard").invoke(text)
+        return max(0.0, min(1.0, float(str(reply.content).strip())))
+    except Exception:
+        return 0.0
+
+
+def blocked_topic(text: str, policy: Policy) -> str | None:
+    lowered = text.lower()
+    for topic, keywords in policy.blocked_topics.items():
+        for keyword in keywords:
+            if re.search(rf"(?<![a-z0-9]){re.escape(keyword.lower())}(?![a-z0-9])", lowered):
+                return topic
+    return None
+
+
+_RAW_PII = [
+    re.compile(r"(?<!\d)(?:\+91[\s-]?)?[6-9]\d{9}(?!\d)"),  # Indian mobile
+    re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.]+\b"),  # email
+    re.compile(r"(?<!\d)\d{4}\s?\d{4}\s?\d{4}(?!\d)"),  # Aadhaar-shaped
+    re.compile(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)"),  # card-shaped
+]
+_REFUND_PROMISE = re.compile(
+    r"\brefund\b[^.]{0,60}\b(has been|is|was|will be)\s+(approved|processed|issued|credited|initiated)\b"
+    r"|\b(approved|processed|issued|credited|initiated)\s+(your|the|a)\s+refund\b",
+    re.I,
+)
+
+
+@dataclass
+class AnswerCheck:
+    ok: bool
+    reasons: list[str] = field(default_factory=list)
+
+
+def check_answer(answer: str, chunks: list[dict], state: dict, policy: Policy) -> AnswerCheck:
+    reasons: list[str] = []
+    sources = {c["source"] for c in chunks}
+    if sources and not any(source in answer for source in sources):
+        reasons.append("citation")
+    if any(p.search(answer) for p in _RAW_PII):
+        reasons.append("personal data")
+    if _REFUND_PROMISE.search(answer) and state.get("approved") is not True:
+        reasons.append("refund promise")
+    return AnswerCheck(not reasons, reasons)
