@@ -30,7 +30,7 @@ def stem(word: str) -> str:
 
 def tokenize(text: str) -> list[str]:
     words = re.findall(r"[a-z0-9]+", text.lower())
-    return [stem(w) for w in words if w not in STOPWORDS]
+    return [stem(w) for w in words if len(w) > 1 and w not in STOPWORDS]
 
 
 @dataclass

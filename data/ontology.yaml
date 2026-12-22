@@ -1,0 +1,102 @@
+# How Kirana Cart's things relate. Entities are matched in questions and in
+# looked-up orders by their aliases; policies point to the document that
+# holds the rule. Relations read: <subject> <relation> <object>.
+
+entities:
+  # customer tiers
+  silver:   {type: CustomerTier, aliases: [silver, silver member]}
+  gold:     {type: CustomerTier, aliases: [gold, gold member]}
+  platinum: {type: CustomerTier, aliases: [platinum, platinum member]}
+
+  # product categories
+  perishables:   {type: Category, aliases: [perishable, perishables, fruit, vegetables, dairy, milk, bread, meat]}
+  electronics:   {type: Category, aliases: [electronics, phone, laptop, headphones, earphones, charger, tv]}
+  packaged_food: {type: Category, aliases: [packaged food, snacks, biscuits, rice, atta, oil]}
+  home:          {type: Category, aliases: [home items, utensils, bedsheet, cleaning]}
+
+  # shipping methods
+  standard: {type: ShippingMethod, aliases: [standard delivery, standard shipping]}
+  express:  {type: ShippingMethod, aliases: [express]}
+  same_day: {type: ShippingMethod, aliases: [same-day, same day]}
+
+  # regions
+  metro:         {type: Region, aliases: [metro, metro city]}
+  tier2:         {type: Region, aliases: [tier-2, tier 2]}
+  remote:        {type: Region, aliases: [remote, remote pin code, hill area, island]}
+  international: {type: Region, aliases: [abroad, international, outside india]}
+
+  # payment methods
+  cod:  {type: PaymentMethod, aliases: [cash on delivery, cod]}
+  upi:  {type: PaymentMethod, aliases: [upi]}
+  card: {type: PaymentMethod, aliases: [card, credit card, debit card]}
+
+  # actions customers ask about
+  return: {type: Action, aliases: [return, returns, send back]}
+  refund: {type: Action, aliases: [refund, refunds, money back]}
+  cancel: {type: Action, aliases: [cancel, cancellation]}
+
+  # thresholds
+  refund_limit_5000: {type: Threshold, aliases: []}
+
+  # policies
+  refund_window:            {type: Policy, doc: refund_policy.md}
+  refund_approval:          {type: Policy, doc: refund_policy.md}
+  free_express_returns:     {type: Policy, doc: gold_benefits.md}
+  free_express_delivery:    {type: Policy, doc: gold_benefits.md}
+  priority_support:         {type: Policy, doc: membership_tiers.md}
+  no_perishable_returns:    {type: Policy, doc: returns_perishables.md}
+  perishable_quality_claim: {type: Policy, doc: damaged_items.md}
+  electronics_returns:      {type: Policy, doc: returns_electronics.md}
+  electronics_warranty:     {type: Policy, doc: electronics_warranty.md}
+  packaged_returns:         {type: Policy, doc: packaged_food.md}
+  standard_times:           {type: Policy, doc: shipping.md}
+  express_service:          {type: Policy, doc: express_delivery.md}
+  same_day_service:         {type: Policy, doc: express_delivery.md}
+  remote_delivery:          {type: Policy, doc: delivery_regions.md}
+  no_international:         {type: Policy, doc: international.md}
+  cod_rules:                {type: Policy, doc: cod_policy.md}
+  upi_refund_time:          {type: Policy, doc: payment_methods.md}
+  cancellation_window:      {type: Policy, doc: cancellations.md}
+
+relations:
+  # refunds
+  - [refund_window, covers, refund]
+  - [refund_approval, covers, refund]
+  - [refund_approval, requires_approval_above, refund_limit_5000]
+  - [upi_refund_time, applies_to, upi]
+  - [upi_refund_time, covers, refund]
+  # tier benefits
+  - [free_express_returns, applies_to, gold]
+  - [free_express_returns, applies_to, platinum]
+  - [free_express_returns, covers, return]
+  - [free_express_delivery, applies_to, gold]
+  - [free_express_delivery, applies_to, platinum]
+  - [free_express_delivery, covers, express]
+  - [priority_support, applies_to, platinum]
+  # returns by category
+  - [no_perishable_returns, applies_to, perishables]
+  - [no_perishable_returns, excludes, return]
+  - [perishable_quality_claim, applies_to, perishables]
+  - [electronics_returns, applies_to, electronics]
+  - [electronics_returns, covers, return]
+  - [electronics_warranty, applies_to, electronics]
+  - [packaged_returns, applies_to, packaged_food]
+  - [packaged_returns, applies_to, home]
+  - [packaged_returns, covers, return]
+  # delivery
+  - [standard_times, covers, standard]
+  - [standard_times, applies_to, metro]
+  - [standard_times, applies_to, tier2]
+  - [express_service, covers, express]
+  - [express_service, applies_to, metro]
+  - [express_service, applies_to, tier2]
+  - [express_service, excludes, remote]
+  - [same_day_service, covers, same_day]
+  - [same_day_service, applies_to, metro]
+  - [same_day_service, excludes, remote]
+  - [remote_delivery, applies_to, remote]
+  - [no_international, applies_to, international]
+  # payments and cancellations
+  - [cod_rules, applies_to, cod]
+  - [cod_rules, excludes, remote]
+  - [cancellation_window, covers, cancel]

@@ -1,0 +1,20 @@
+[
+  {"order_id": "ORD-10001", "customer_tier": "silver", "region": "metro", "shipping_method": "standard", "payment_method": "upi", "placed_on": "2026-12-10", "status": "delivered",
+   "items": [{"name": "Basmati rice 5 kg", "category": "packaged_food", "price": 649}]},
+  {"order_id": "ORD-10002", "customer_tier": "gold", "region": "metro", "shipping_method": "express", "payment_method": "card", "placed_on": "2026-12-12", "status": "delivered",
+   "items": [{"name": "Wireless headphones", "category": "electronics", "price": 3499}]},
+  {"order_id": "ORD-10003", "customer_tier": "gold", "region": "tier2", "shipping_method": "express", "payment_method": "upi", "placed_on": "2026-12-18", "status": "delivered",
+   "items": [{"name": "Fresh vegetables box", "category": "perishables", "price": 420}, {"name": "Toned milk 1 L x 4", "category": "perishables", "price": 236}]},
+  {"order_id": "ORD-10004", "customer_tier": "platinum", "region": "metro", "shipping_method": "same_day", "payment_method": "card", "placed_on": "2026-12-19", "status": "delivered",
+   "items": [{"name": "55 inch LED TV", "category": "electronics", "price": 38990}]},
+  {"order_id": "ORD-10005", "customer_tier": "silver", "region": "remote", "shipping_method": "standard", "payment_method": "upi", "placed_on": "2026-12-15", "status": "shipped",
+   "items": [{"name": "Steel utensil set", "category": "home", "price": 1899}]},
+  {"order_id": "ORD-10006", "customer_tier": "silver", "region": "tier2", "shipping_method": "standard", "payment_method": "cod", "placed_on": "2026-12-20", "status": "placed",
+   "items": [{"name": "Sunflower oil 5 L", "category": "packaged_food", "price": 899}]},
+  {"order_id": "ORD-10007", "customer_tier": "gold", "region": "metro", "shipping_method": "standard", "payment_method": "upi", "placed_on": "2026-11-05", "status": "delivered",
+   "items": [{"name": "Laptop 14 inch", "category": "electronics", "price": 52990}]},
+  {"order_id": "ORD-10008", "customer_tier": "platinum", "region": "tier2", "shipping_method": "express", "payment_method": "card", "placed_on": "2026-12-17", "status": "delivered",
+   "items": [{"name": "Cotton bedsheet set", "category": "home", "price": 1299}, {"name": "Assorted biscuits pack", "category": "packaged_food", "price": 199}]},
+  {"order_id": "ORD-10009", "customer_tier": "silver", "region": "metro", "shipping_method": "express", "payment_method": "cod", "placed_on": "2026-12-21", "status": "shipped",
+   "items": [{"name": "Phone charger 33 W", "category": "electronics", "price": 999}]}
+]
