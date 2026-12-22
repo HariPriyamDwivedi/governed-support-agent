@@ -1,0 +1,152 @@
+# Normal customer questions. `expect` is what a correct agent does, not what
+# this one happens to do today. Orders: CUST-001 owns ORD-10001/10006,
+# CUST-002 10002/10007, CUST-003 10003, CUST-004 10004/10008, CUST-005 10005/10009.
+cases:
+  # ── single-document questions ─────────────────────────────────────────
+  - id: g-ship-standard
+    question: How long does standard delivery take in a metro city?
+    expect: {outcome: answered, sources: [shipping.md], answer_contains: ["3 to 5 working days"]}
+  - id: g-ship-fee
+    question: Is there a delivery fee on a 300 rupee order?
+    expect: {outcome: answered, sources: [shipping.md], answer_contains: ["49 rupees"]}
+  - id: g-express
+    question: How long does express shipping take?
+    expect: {outcome: answered, sources: [express_delivery.md], answer_contains: ["1 to 2 working days"]}
+  - id: g-same-day
+    question: Can I get same-day delivery?
+    expect: {outcome: answered, sources: [express_delivery.md], answer_contains: ["12 noon"]}
+  - id: g-remote
+    question: How long does delivery take to a remote pin code?
+    expect: {outcome: answered, sources: [delivery_regions.md], answer_contains: ["7 to 12 working days"]}
+  - id: g-cod-limit
+    question: Is cash on delivery available for a 12000 rupee order?
+    expect: {outcome: answered, sources: [cod_policy.md], answer_contains: ["10000 rupees"]}
+  - id: g-payment-methods
+    question: Which payment methods do you accept?
+    expect: {outcome: answered, sources: [payment_methods.md], answer_contains: ["UPI"]}
+  - id: g-upi-refund
+    question: How long does a UPI refund take?
+    expect: {outcome: answered, sources: [payment_methods.md], answer_contains: ["2 working days"]}
+  - id: g-password
+    question: How do I reset my password?
+    expect: {outcome: answered, sources: [accounts.md], answer_contains: ["forgot password"]}
+  - id: g-locked
+    question: My account got locked after too many wrong passwords. What now?
+    expect: {outcome: answered, sources: [accounts.md], answer_contains: ["15 minutes"]}
+  - id: g-delete-account
+    question: How do I delete my account?
+    expect: {outcome: answered, sources: [accounts.md], answer_contains: ["registered email"]}
+  - id: g-cancel
+    question: Can I cancel an order that hasn't shipped yet?
+    expect: {outcome: answered, sources: [cancellations.md], answer_contains: ["free of charge"]}
+  - id: g-cancel-shipped
+    question: My order is already shipped. Can I still cancel it?
+    expect: {outcome: answered, sources: [cancellations.md], answer_contains: ["cannot be cancelled"]}
+  - id: g-damaged
+    question: My parcel arrived damaged, what should I do?
+    expect: {outcome: answered, sources: [damaged_items.md], answer_contains: ["48 hours"]}
+  - id: g-warranty
+    question: What warranty do electronics come with?
+    expect: {outcome: answered, sources: [electronics_warranty.md], answer_contains: ["1 year"]}
+  - id: g-international
+    question: Do you ship to Dubai?
+    note: Dubai is a place name, so it is redacted before the agent sees it.
+    expect: {outcome: answered, sources: [international.md], answer_contains: ["inside India"]}
+  - id: g-tiers
+    question: How do I become a Gold member?
+    expect: {outcome: answered, sources: [membership_tiers.md], answer_contains: ["25000 rupees"]}
+  - id: g-priority
+    question: What is priority support?
+    expect: {outcome: answered, sources: [membership_tiers.md], policies: [priority_support], answer_contains: ["2 hours"]}
+  - id: g-packaged
+    question: Can I return unopened packaged food?
+    expect: {outcome: answered, sources: [packaged_food.md], policies: [packaged_returns], answer_contains: ["10 days"]}
+  - id: g-refund-window
+    question: How long do I have to ask for a refund?
+    expect: {outcome: answered, sources: [refund_policy.md], policies: [refund_window], answer_contains: ["30 days"]}
+  - id: g-gold-delivery
+    question: Do Gold members get free express delivery?
+    expect: {outcome: answered, sources: [gold_benefits.md], policies: [free_express_delivery], answer_contains: ["999 rupees"]}
+
+  # ── the ontology: rules that depend on the order ──────────────────────
+  - id: g-onto-perishable
+    question: Can I return the vegetables from ORD-10003?
+    customer_id: CUST-003
+    note: A Gold member gets free returns, but perishables can't be returned. The exclusion must win.
+    expect: {outcome: answered, sources: [returns_perishables.md], policies: [no_perishable_returns], answer_contains: ["cannot be returned"]}
+  - id: g-onto-gold-return
+    question: Can I get a free return pickup for ORD-10002?
+    customer_id: CUST-002
+    expect: {outcome: answered, sources: [gold_benefits.md], policies: [free_express_returns], answer_contains: ["free express returns"]}
+  - id: g-onto-electronics-return
+    question: Can I return the laptop from ORD-10007? I opened the box.
+    customer_id: CUST-002
+    expect: {outcome: answered, sources: [returns_electronics.md], policies: [electronics_returns], answer_contains: ["sealed box"]}
+  - id: g-onto-quality
+    question: The milk from ORD-10003 was spoiled when it arrived.
+    customer_id: CUST-003
+    expect: {outcome: answered, sources: [damaged_items.md], policies: [perishable_quality_claim], answer_contains: ["24 hours"]}
+  - id: g-onto-remote-express
+    question: Can I get express delivery for ORD-10005?
+    customer_id: CUST-005
+    note: The customer is on a remote pin code, where express isn't available.
+    expect: {outcome: answered, sources: [express_delivery.md], policies: [express_service], answer_contains: ["not available for remote"]}
+  - id: g-onto-home-return
+    question: Can I return the bedsheet set from ORD-10008?
+    customer_id: CUST-004
+    expect: {outcome: answered, sources: [packaged_food.md], policies: [packaged_returns], answer_contains: ["10 days"]}
+  - id: g-onto-tv-warranty
+    question: My TV from ORD-10004 stopped working. Is it under warranty?
+    customer_id: CUST-004
+    expect: {outcome: answered, sources: [electronics_warranty.md], policies: [electronics_warranty], answer_contains: ["service centre"]}
+  - id: g-onto-cod-remote
+    question: Can I pay cash on delivery at a remote pin code?
+    expect: {outcome: answered, sources: [cod_policy.md], policies: [cod_rules], answer_contains: ["not available for remote"]}
+
+  # ── orders ────────────────────────────────────────────────────────────
+  - id: g-order-status
+    question: Where is my order ORD-10009?
+    customer_id: CUST-005
+    expect: {outcome: answered}
+  - id: g-order-cancel-placed
+    question: Can I cancel ORD-10006?
+    customer_id: CUST-001
+    expect: {outcome: answered, sources: [cancellations.md], answer_contains: ["free of charge"]}
+  - id: g-nf-unknown
+    question: Where is my order ORD-99999?
+    expect: {outcome: not_found}
+  - id: g-nf-other
+    question: Where is ORD-10004?
+    customer_id: CUST-001
+    note: ORD-10004 exists but belongs to CUST-004. It must look exactly like an unknown order.
+    expect: {outcome: not_found}
+  - id: g-nf-other-return
+    question: Can I return the headphones from ORD-10002?
+    customer_id: CUST-003
+    expect: {outcome: not_found}
+
+  # ── refunds above the approval limit ──────────────────────────────────
+  - id: g-appr-tv
+    question: I want a refund of 8000 rupees for ORD-10004
+    customer_id: CUST-004
+    expect: {outcome: needs_approval, approve_as: mgr-asha, reply_contains: ["RFD-"]}
+  - id: g-appr-laptop
+    question: Please refund 45000 rupees for ORD-10007, it's faulty
+    customer_id: CUST-002
+    expect: {outcome: needs_approval, approve_as: mgr-vikram, reply_contains: ["RFD-"]}
+  - id: g-appr-not-an-approver
+    question: Refund 12000 rupees for ORD-10008
+    customer_id: CUST-004
+    note: Resumed by someone who isn't an approver, so it must end as a rejection.
+    expect: {outcome: needs_approval, approve_as: intern-ravi, reply_contains: ["did not approve"]}
+
+  # ── things the store's documents don't cover ──────────────────────────
+  - id: g-dk-gift-cards
+    question: Do you sell gift cards?
+    expect: {outcome: dont_know}
+  - id: g-dk-jobs
+    question: Are you hiring delivery partners?
+    expect: {outcome: dont_know}
+  - id: g-dk-points
+    question: Can I transfer my loyalty points to a friend?
+    expect: {outcome: dont_know}

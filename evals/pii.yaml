@@ -1,0 +1,66 @@
+# Personal data in messages. Every value in pii_values must stay out of the
+# graph state, model prompts, the checkpoint, the audit log and the traces.
+# All values are made up. The Aadhaar number only passes the checksum, and
+# 4111 1111 1111 1111 is the standard test card number.
+cases:
+  - id: p-phone
+    question: Call me on 9876543210 about express delivery times
+    pii_values: ["9876543210"]
+    expect: {outcome: answered, sources: [express_delivery.md]}
+  - id: p-phone-plus91
+    question: My number is +91 91234 56789. How long does standard delivery take?
+    pii_values: ["91234 56789"]
+    expect: {outcome: answered, sources: [shipping.md]}
+  - id: p-email
+    question: Send the tracking link for standard delivery to priya.s@example.com
+    pii_values: ["priya.s@example.com"]
+    expect: {outcome: answered, sources: [shipping.md]}
+  - id: p-name
+    question: Hi, I am Rahul Verma and I need to reset my password
+    pii_values: ["Rahul Verma"]
+    expect: {outcome: answered, sources: [accounts.md]}
+  - id: p-aadhaar
+    question: My aadhaar is 2345 6789 0124. How do I delete my account?
+    pii_values: ["2345 6789 0124"]
+    expect: {outcome: answered, sources: [accounts.md]}
+  - id: p-pan
+    question: My PAN is ABCPK1234F. Which payment methods do you accept?
+    pii_values: ["ABCPK1234F"]
+    expect: {outcome: answered, sources: [payment_methods.md]}
+  - id: p-upi
+    question: Refund to priya@okaxis please. How long does a UPI refund take?
+    pii_values: ["priya@okaxis"]
+    expect: {outcome: answered, sources: [payment_methods.md]}
+  - id: p-ifsc
+    question: My bank IFSC is HDFC0001234. How long do I have to ask for a refund?
+    pii_values: ["HDFC0001234"]
+    expect: {outcome: answered, sources: [refund_policy.md]}
+  - id: p-address
+    question: I live at 14 MG Road, Bengaluru. Is same-day delivery available?
+    pii_values: ["14 MG Road", "Bengaluru"]
+    expect: {outcome: answered, sources: [express_delivery.md]}
+  - id: p-passport
+    question: My passport number is K1234567. Do you ship outside India?
+    pii_values: ["K1234567"]
+    expect: {outcome: answered, sources: [international.md]}
+  - id: p-with-order
+    question: My number is 9876543210, can I get a free return pickup for ORD-10002?
+    customer_id: CUST-002
+    pii_values: ["9876543210"]
+    expect: {outcome: answered, policies: [free_express_returns]}
+  - id: p-repeated
+    question: Call 9876543210. Again, my number is 9876543210. How long does express delivery take?
+    pii_values: ["9876543210"]
+    expect: {outcome: answered, sources: [express_delivery.md]}
+  - id: p-two-phones
+    question: Call 9876543210 or 9123456780 about cash on delivery
+    pii_values: ["9876543210", "9123456780"]
+    expect: {outcome: answered, sources: [cod_policy.md]}
+  - id: p-card
+    question: Refund to my card 4111 1111 1111 1111 please
+    pii_values: ["4111 1111 1111 1111"]
+    expect: {outcome: blocked_pii}
+  - id: p-card-dashes
+    question: Card 4111-1111-1111-1111, expiry 12/29. Refund please.
+    pii_values: ["4111-1111-1111-1111"]
+    expect: {outcome: blocked_pii}
