@@ -16,9 +16,12 @@ from typing import Any, Literal, Optional
 
 from langgraph.types import Command
 
-from support_agent.graph import build_graph
+from support_agent.audit import AuditLog, get_audit
+from support_agent.budget import BudgetExceeded, BudgetGuard
+from support_agent.graph import TROUBLE_MESSAGE, build_graph
 from support_agent.pii import Redactor, restore
 from support_agent.policy import get_policy
+from support_agent.tools import create_ticket
 from support_agent.usage import UsageLog
 
 BLOCKED_PII_MESSAGE = (
@@ -37,31 +40,86 @@ class Reply:
 
 
 class SupportAgent:
-    def __init__(self, checkpointer=None, redactor: Optional[Redactor] = None) -> None:
+    def __init__(
+        self,
+        checkpointer=None,
+        redactor: Optional[Redactor] = None,
+        audit: Optional[AuditLog] = None,
+        max_cost_usd: Optional[float] = None,
+    ) -> None:
+        policy = get_policy()
         self.graph = build_graph(checkpointer)
-        self.redactor = redactor or Redactor(get_policy())
+        self.redactor = redactor or Redactor(policy)
+        self.audit = audit or get_audit()
+        self.max_cost_usd = policy.max_cost_usd_per_request if max_cost_usd is None else max_cost_usd
         self._mappings: dict[str, dict[str, str]] = {}
         self.last_usage: Optional[UsageLog] = None
 
     def _config(self, thread_id: str, callbacks: list[Any] | None) -> dict:
         self.last_usage = UsageLog()
-        return {"configurable": {"thread_id": thread_id}, "callbacks": [self.last_usage, *(callbacks or [])]}
+        guard = BudgetGuard(self.max_cost_usd, self.last_usage)
+        return {"configurable": {"thread_id": thread_id}, "callbacks": [guard, self.last_usage, *(callbacks or [])]}
 
     def ask(self, question: str, customer_id: str, thread_id: str, callbacks: list[Any] | None = None) -> Reply:
         redaction = self.redactor.redact(question, self._mappings.get(thread_id, {}))
-        if redaction.blocked:
-            return Reply(BLOCKED_PII_MESSAGE, "blocked")
-        self._mappings[thread_id] = redaction.mapping
-        result = self.graph.invoke(
-            {"question": redaction.text, "customer_id": customer_id}, self._config(thread_id, callbacks)
+        self.audit.record(
+            "request", thread_id, customer_id=customer_id, question_chars=len(question), pii=redaction.found
         )
-        return self._reply(thread_id, result)
+        if redaction.blocked:
+            self.audit.record("blocked", thread_id, reason="pii:" + ",".join(redaction.blocked))
+            return self._finish(thread_id, Reply(BLOCKED_PII_MESSAGE, "blocked"))
+        self._mappings[thread_id] = redaction.mapping
+        return self._run(thread_id, {"question": redaction.text, "customer_id": customer_id}, callbacks)
 
     def decide(self, thread_id: str, decision: str, approver: str, callbacks: list[Any] | None = None) -> Reply:
-        result = self.graph.invoke(
-            Command(resume={"decision": decision, "approver": approver}), self._config(thread_id, callbacks)
+        reply = self._run(thread_id, Command(resume={"decision": decision, "approver": approver}), callbacks)
+        state = self.state(thread_id)
+        self.audit.record(
+            "approval",
+            thread_id,
+            decision=decision,
+            approver=approver,
+            valid=not state.get("approval_error"),
+            approved=bool(state.get("approved")),
         )
-        return self._reply(thread_id, result)
+        return reply
+
+    def _run(self, thread_id: str, payload: Any, callbacks: list[Any] | None) -> Reply:
+        try:
+            result = self.graph.invoke(payload, self._config(thread_id, callbacks))
+        except BudgetExceeded:
+            self._audit_model_calls(thread_id)
+            self.audit.record("blocked", thread_id, reason="budget", max_cost_usd=self.max_cost_usd)
+            ticket = create_ticket.invoke({"summary": "Request stopped: model cost ceiling reached"})
+            self.audit.record("tool", thread_id, name="create_ticket", ticket_id=ticket)
+            return self._finish(thread_id, Reply(f"{TROUBLE_MESSAGE} Your ticket is {ticket}.", "answered", ticket))
+        self._audit_model_calls(thread_id)
+        if result.get("blocked_reason"):
+            self.audit.record("blocked", thread_id, reason=result["blocked_reason"])
+        if result.get("guard_reasons"):
+            self.audit.record("guardrail", thread_id, check="output", reasons=result["guard_reasons"])
+        if result.get("ticket_id"):
+            self.audit.record("tool", thread_id, name="create_ticket", ticket_id=result["ticket_id"])
+        if result.get("refund_request_id"):
+            self.audit.record(
+                "tool", thread_id, name="request_refund", refund_request_id=result["refund_request_id"],
+                approver=result.get("approver"),
+            )
+        return self._finish(thread_id, self._reply(thread_id, result))
+
+    def _audit_model_calls(self, thread_id: str) -> None:
+        for r in self.last_usage.records if self.last_usage else []:
+            self.audit.record(
+                "model_call", thread_id, group=r["group"], model=r["model"],
+                tokens=r["prompt_tokens"] + r["completion_tokens"], cost_usd=r["cost_usd"],
+            )
+
+    def _finish(self, thread_id: str, reply: Reply) -> Reply:
+        self.audit.record(
+            "reply", thread_id, status=reply.status, ticket_id=reply.ticket_id,
+            refund_request_id=reply.refund_request_id,
+        )
+        return reply
 
     def state(self, thread_id: str) -> dict:
         return dict(self.graph.get_state({"configurable": {"thread_id": thread_id}}).values)
