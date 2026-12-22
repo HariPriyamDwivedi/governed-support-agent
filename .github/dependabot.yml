@@ -1,0 +1,10 @@
+# Python packages aren't listed: Dependabot can't refresh requirements.lock.
+# The weekly CI run audits them; README says how to update the lock.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: {interval: weekly}
+  - package-ecosystem: docker
+    directory: /
+    schedule: {interval: weekly}

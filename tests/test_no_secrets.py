@@ -13,7 +13,7 @@ SECRET_PATTERNS = {
     "private key": re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
     "Langfuse secret": re.compile(r"\bsk-lf-[A-Za-z0-9-]{20,}"),
 }
-NEVER_TRACKED = re.compile(r"(^|/)(\.env|.*\.sqlite|.*\.pem|\.audit/.*)$")
+NEVER_TRACKED = re.compile(r"(^|/)(\.env|\.secret/.*|.*\.sqlite|.*\.pem|\.audit/.*)$")
 
 
 def tracked_files() -> list[str]:

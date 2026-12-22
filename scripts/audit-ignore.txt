@@ -1,0 +1,21 @@
+# Known vulnerabilities checked by hand and not reachable in this service.
+# Reviewed 2026-12-22, when none had a fixed release. Anything not listed fails CI.
+# Remove a line once a fixed version is out and locked.
+
+# ChromaDB: all four are in its HTTP server. This project never runs that server;
+# it uses Chroma as an in-process library over its own documents.
+PYSEC-2026-311
+PYSEC-2026-3813
+PYSEC-2026-3814
+PYSEC-2026-3815
+
+# orjson: pulled in by langgraph-sdk, langsmith and chromadb clients we don't use.
+# No request, approval or model call goes through it (measured by wrapping it).
+PYSEC-2026-4403
+PYSEC-2026-4404
+PYSEC-2026-4405
+PYSEC-2026-4406
+
+# Pillow: the flaw is in ImageMath. Pillow comes with fastembed for image models;
+# this project only embeds text and never opens an image.
+CVE-2026-137940
