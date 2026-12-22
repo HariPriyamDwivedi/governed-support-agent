@@ -29,4 +29,6 @@ filterwarnings = [
     # Noise from LiteLLM's own pydantic models, not from this project.
     "ignore:.*is using the `ReadOnly` qualifier:UserWarning",
     "ignore:.*are using the `ReadOnly` qualifier:UserWarning",
+    # langchain-litellm still reads Router attributes LiteLLM has deprecated (upstream).
+    "ignore:Router\\..* is deprecated:DeprecationWarning",
 ]

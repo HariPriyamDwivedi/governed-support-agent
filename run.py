@@ -11,13 +11,20 @@ import uuid
 
 from langgraph.types import Command
 
+from dotenv import load_dotenv
+
 from support_agent.graph import build_graph
+from support_agent.models import is_offline
+from support_agent.usage import UsageLog
 
 
 def main() -> None:
+    load_dotenv()
     question = " ".join(sys.argv[1:]) or "How long does delivery take?"
     graph = build_graph()
-    config = {"configurable": {"thread_id": str(uuid.uuid4())}}
+    usage = UsageLog()
+    config = {"configurable": {"thread_id": str(uuid.uuid4())}, "callbacks": [usage]}
+    print("Mode:", "offline fake model" if is_offline() else "live (Groq via LiteLLM)")
 
     result = graph.invoke({"question": question}, config)
 
@@ -33,6 +40,14 @@ def main() -> None:
     print("\nQuery used:", result["query"])
     print("Rewrites:  ", result["rewrites"])
     print("Answer:    ", result["final"])
+
+    print("\nModel calls:")
+    for r in usage.records:
+        print(f"  {r['group']:<5} {r['model']:<32} {r['prompt_tokens']:>5}+{r['completion_tokens']:<5} tokens "
+              f"{r['latency_ms']:>7.1f} ms  ${r['cost_usd']:.6f}")
+    total = usage.summary().get("total")
+    if total:
+        print(f"  total {total['calls']} calls, {total['tokens']} tokens, ${total['cost_usd']:.6f}")
 
 
 if __name__ == "__main__":
