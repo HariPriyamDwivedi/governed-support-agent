@@ -31,7 +31,7 @@ entities:
   card: {type: PaymentMethod, aliases: [card, credit card, debit card]}
 
   # actions customers ask about
-  return: {type: Action, aliases: [return, returns, send back]}
+  return: {type: Action, aliases: [return, returns, returned, returning, send back]}
   refund: {type: Action, aliases: [refund, refunds, money back]}
   cancel: {type: Action, aliases: [cancel, cancellation]}
 
