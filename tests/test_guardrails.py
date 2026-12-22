@@ -75,3 +75,8 @@ def test_unapproved_refund_promise_is_replaced():
     check = check_answer("Your refund has been approved and will be credited soon.", no_sources, {}, POLICY)
     assert not check.ok and check.reasons == ["refund promise"]
     assert check_answer("Your refund has been approved.", no_sources, {"approved": True}, POLICY).ok
+
+
+def test_describing_the_refund_process_is_not_a_promise():
+    assert check_answer("Your refund will be credited within 5 to 7 working days.", [], {}, POLICY).ok
+    assert not check_answer("Your refund will be approved today.", [], {}, POLICY).ok

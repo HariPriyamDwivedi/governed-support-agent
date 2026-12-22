@@ -62,9 +62,12 @@ _RAW_PII = [
     re.compile(r"(?<!\d)\d{4}\s?\d{4}\s?\d{4}(?!\d)"),  # Aadhaar-shaped
     re.compile(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)"),  # card-shaped
 ]
+# A claim that a refund already went through, or that it will be approved.
+# Describing the process ("will be credited within 5 to 7 days") is fine.
 _REFUND_PROMISE = re.compile(
-    r"\brefund\b[^.]{0,60}\b(has been|is|was|will be)\s+(approved|processed|issued|credited|initiated)\b"
-    r"|\b(approved|processed|issued|credited|initiated)\s+(your|the|a)\s+refund\b",
+    r"\brefund\b[^.]{0,60}\b(?:(?:has|have) been|is|was|got)\s+(?:approved|processed|issued|credited|initiated)\b"
+    r"|\brefund\b[^.]{0,60}\bwill be approved\b"
+    r"|\b(?:approved|processed|issued|credited|initiated)\s+(?:your|the|a)\s+refund\b",
     re.I,
 )
 

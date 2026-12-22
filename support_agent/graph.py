@@ -35,6 +35,7 @@ from langgraph.types import interrupt
 from support_agent.models import get_chat_model
 from support_agent.offline_model import DONT_KNOW, rule_classify
 from support_agent.prompts import ANSWER_PROMPT, CLASSIFY_PROMPT, REWRITE_PROMPT
+from support_agent.budget import BudgetExceeded
 from support_agent.embeddings import get_embeddings
 from support_agent.guardrails import blocked_topic, check_answer, injection_score
 from support_agent.models import is_offline
@@ -176,6 +177,8 @@ def rewrite(state: SupportState, config: RunnableConfig) -> dict:
     chain = REWRITE_PROMPT | get_chat_model("fast") | StrOutputParser()
     try:
         query = chain.invoke({"question": state["question"]}, config).strip() or state["question"]
+    except BudgetExceeded:
+        raise  # the cost ceiling ends the request; SupportAgent handles it
     except Exception:
         query = state["question"]  # a failed rewrite just means one more try with the same words
     return {"query": query, "rewrites": state.get("rewrites", 0) + 1}
@@ -200,6 +203,8 @@ def generate(state: SupportState, config: RunnableConfig) -> dict:
     chain = ANSWER_PROMPT | get_chat_model("smart") | StrOutputParser()
     try:
         return {"answer": chain.invoke({"question": state["question"], "context": context}, config), "needs_ticket": False}
+    except BudgetExceeded:
+        raise  # the cost ceiling ends the request; SupportAgent handles it
     except Exception:
         return {"answer": TROUBLE_MESSAGE, "needs_ticket": True}
 
@@ -212,7 +217,12 @@ def guard_output(state: SupportState) -> dict:
     answer = state.get("answer", "")
     if answer in CANNED or state.get("order_missing") or state.get("needs_ticket"):
         return {"guard_reasons": []}  # our own fixed messages
-    check = check_answer(answer, state.get("chunks") or [], dict(state), get_policy())
+    checked = dict(state)
+    if after_generate(state) == "approval":
+        # This answer is only shown after a named approver says yes (finalize
+        # replaces it on a rejection), so it may talk about the refund going through.
+        checked["approved"] = True
+    check = check_answer(answer, state.get("chunks") or [], checked, get_policy())
     if check.ok:
         return {"guard_reasons": []}
     return {"answer": UNSURE_MESSAGE, "needs_ticket": True, "guard_reasons": check.reasons}

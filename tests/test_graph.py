@@ -238,3 +238,14 @@ def test_uncited_answer_becomes_a_ticket(monkeypatch):
     result = run(build_graph(), {"question": "How long does express shipping take?"}, "g3")
     assert result["final"].startswith("I'm not certain about that")
     assert result["ticket_id"] == "TKT-0001"
+
+
+def test_big_refund_answer_survives_the_output_check(monkeypatch):
+    smart = FakeListChatModel(responses=["Your refund of 8000 rupees will be processed once it's approved [refund_policy.md]."])
+    use_models(monkeypatch, fast=OfflineChatModel(group="fast"), smart=smart)
+    graph = build_graph()
+    thread = str(uuid.uuid4())
+    run(graph, {"question": "I want a refund of 8000 rupees for ORD-10004", "customer_id": "CUST-004"}, thread)
+    done = run(graph, Command(resume=APPROVE), thread)
+    assert "not certain" not in done["final"]
+    assert "will be processed" in done["final"]

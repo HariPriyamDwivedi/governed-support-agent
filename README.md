@@ -105,7 +105,7 @@ The demo prints what the agent actually saw (with placeholders) next to the repl
 | `config/` | Policy; model groups and fallbacks; retrieval thresholds |
 | `data/kb/`, `data/ontology.yaml`, `data/orders.json` | The fictional store's policies, ontology and orders |
 | `GOVERNANCE.md` | The rules, the PII flow, the audit log, OWASP LLM Top 10 mapping |
-| `tests/` | 118 tests, all offline |
+| `tests/` | 121 tests, all offline |
 
 ## Known limits
 
