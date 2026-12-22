@@ -1,0 +1,27 @@
+[project]
+name = "governed-support-agent"
+version = "0.1.0"
+description = "A customer-support agent on LangGraph with model routing, guardrails, PII redaction and evals."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "langgraph>=1.2",
+    "langchain-core>=1.9",
+    "langchain-litellm>=0.12",
+    "litellm>=1.114",
+    "pyyaml>=6",
+    "python-dotenv>=1",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=9"]
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["support_agent"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

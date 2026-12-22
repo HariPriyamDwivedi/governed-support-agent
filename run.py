@@ -11,7 +11,7 @@ import uuid
 
 from langgraph.types import Command
 
-from agent import build_graph
+from support_agent.graph import build_graph
 
 
 def main() -> None:

@@ -24,10 +24,10 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
-from llm import generate_answer
-from retriever import Chunk, TfidfRetriever
+from support_agent.llm import generate_answer
+from support_agent.retriever import Chunk, TfidfRetriever
 
-DOCS_DIR = Path(__file__).parent / "docs"
+KB_DIR = Path(__file__).resolve().parent.parent / "data" / "kb"
 MIN_SCORE = 0.25          # below this, retrieval is treated as weak
 MAX_REWRITES = 1          # how many times we retry with a rewritten query
 REFUND_APPROVAL_LIMIT = 5000  # matches docs/refund_policy.md
@@ -44,7 +44,7 @@ SYNONYMS = {
     "abroad": "international shipping",
 }
 
-retriever = TfidfRetriever(DOCS_DIR)
+retriever = TfidfRetriever(KB_DIR)
 
 
 class SupportState(TypedDict, total=False):

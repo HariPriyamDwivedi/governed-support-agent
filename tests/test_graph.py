@@ -4,7 +4,7 @@ import uuid
 import pytest
 from langgraph.types import Command
 
-from agent import build_graph
+from support_agent.graph import build_graph
 
 
 @pytest.fixture(autouse=True)

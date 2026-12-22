@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 
-from retriever import Chunk
+from support_agent.retriever import Chunk
 
 SYSTEM_PROMPT = (
     "You are a support assistant. Answer only from the context. "
