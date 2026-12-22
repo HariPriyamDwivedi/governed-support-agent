@@ -81,6 +81,14 @@ class OfflineChatModel(BaseChatModel):
     def _llm_type(self) -> str:
         return "offline-fake"
 
+    def _combine_llm_outputs(self, llm_outputs: list[Optional[dict]]) -> dict:
+        # LangChain calls this to build the llm_output callbacks see.
+        usage = {"prompt_tokens": 0, "completion_tokens": 0}
+        for out in filter(None, llm_outputs):
+            for key in usage:
+                usage[key] += out["token_usage"][key]
+        return {"model_name": f"offline-{self.group}", "token_usage": usage}
+
     def _generate(
         self,
         messages: list[BaseMessage],
