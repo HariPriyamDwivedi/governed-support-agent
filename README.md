@@ -59,7 +59,7 @@ With no API key it runs fully offline on a built-in fake model, which is also wh
 | `support_agent/retriever.py` | Small TF-IDF retriever over `data/kb/` |
 | `config/models.yaml` | Model groups, fallbacks, retries, timeout |
 | `data/kb/` | The policy documents the agent answers from |
-| `tests/` | 28 tests, all offline |
+| `tests/` | 29 tests, all offline |
 
 ## Known limits
 
