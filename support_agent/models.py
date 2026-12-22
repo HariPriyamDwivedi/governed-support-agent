@@ -38,6 +38,13 @@ def load_model_config(path: Path = CONFIG_PATH) -> dict:
 
 
 def build_router(config: dict) -> Router:
+    from support_agent.policy import get_policy
+
+    allowed = set(get_policy().allowed_models)
+    for entry in config["model_list"]:
+        model = entry["litellm_params"]["model"]
+        if model not in allowed:
+            raise ValueError(f"Model {model} is not in allowed_models in config/policy.yaml")
     return Router(model_list=config["model_list"], **config.get("router_settings", {}))
 
 

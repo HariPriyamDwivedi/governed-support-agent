@@ -1,7 +1,7 @@
 """Try the agent from the terminal.
 
     python run.py "How long does delivery take?"
-    python run.py "I want a refund of 8000 rupees"   # pauses for approval
+    python run.py --customer CUST-004 "I want a refund of 8000 rupees for ORD-10004"   # pauses for approval
 """
 
 from __future__ import annotations
@@ -13,20 +13,25 @@ from langgraph.types import Command
 
 from dotenv import load_dotenv
 
-from support_agent.graph import build_graph
+from support_agent.graph import ROOT, build_graph, make_checkpointer
 from support_agent.models import is_offline
 from support_agent.usage import UsageLog
 
 
 def main() -> None:
     load_dotenv()
-    question = " ".join(sys.argv[1:]) or "How long does delivery take?"
-    graph = build_graph()
+    args = sys.argv[1:]
+    customer = "CUST-001"
+    if len(args) >= 2 and args[0] == "--customer":
+        customer, args = args[1], args[2:]
+    question = " ".join(args) or "How long does delivery take?"
+    graph = build_graph(make_checkpointer(ROOT / "data" / "checkpoints.sqlite"))
     usage = UsageLog()
     config = {"configurable": {"thread_id": str(uuid.uuid4())}, "callbacks": [usage]}
     print("Mode:", "offline fake model" if is_offline() else "live (Groq via LiteLLM)")
 
-    result = graph.invoke({"question": question}, config)
+    print("Customer:", customer)
+    result = graph.invoke({"question": question, "customer_id": customer}, config)
 
     # If the graph hit interrupt(), it stops and reports what it is waiting for.
     while "__interrupt__" in result:
@@ -34,8 +39,9 @@ def main() -> None:
         print("\n-- Needs approval --")
         print("Reason:  ", request["reason"])
         print("Proposed:", request["proposed_answer"])
+        approver = input("approver id (e.g. mgr-asha): ").strip()
         decision = input("approve / reject? ").strip() or "reject"
-        result = graph.invoke(Command(resume=decision), config)
+        result = graph.invoke(Command(resume={"decision": decision, "approver": approver}), config)
 
     print("\nQuery used:", result["query"])
     print("Rewrites:  ", result["rewrites"])

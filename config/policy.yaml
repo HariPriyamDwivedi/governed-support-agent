@@ -1,0 +1,46 @@
+# Every rule the agent enforces, in one place. Code reads these values;
+# changing a rule is a change to this file, reviewed like code.
+
+# Refunds above this many rupees pause for a named approver.
+refund_approval_limit: 5000
+
+# Who may approve refunds above the limit.
+approvers:
+  - {id: mgr-asha, role: refund_approver}
+  - {id: mgr-vikram, role: refund_approver}
+
+# Topics the agent politely refuses. Keywords are matched as whole words.
+blocked_topics:
+  medical: [diagnosis, dosage, prescription, symptoms, medicine for]
+  legal: [lawsuit, sue, legal advice, court case]
+  investment: [stock tip, invest in, crypto, mutual fund]
+  competitors: [amazon, flipkart, bigbasket, blinkit, zepto]
+
+# Prompt-injection score at or above this is blocked (0..1).
+injection_threshold: 0.5
+
+# What to do with each kind of personal data found in a message:
+#   redact: replace with a placeholder before anything sees it
+#   block:  stop and warn the customer
+pii:
+  PERSON: redact
+  PHONE_NUMBER: redact
+  EMAIL_ADDRESS: redact
+  LOCATION: redact
+  IN_AADHAAR: redact
+  IN_PAN: redact
+  IN_PASSPORT: redact
+  IN_VOTER: redact
+  IN_VEHICLE_REGISTRATION: redact
+  UPI_ID: redact
+  IFSC_CODE: redact
+  CREDIT_CARD: block
+
+# A single request may not spend more than this on model calls.
+max_cost_usd_per_request: 0.02
+
+# Only these models may be configured in config/models.yaml.
+allowed_models:
+  - groq/openai/gpt-oss-20b
+  - groq/openai/gpt-oss-120b
+  - groq/meta-llama/llama-prompt-guard-2-86m

@@ -35,8 +35,8 @@ def test_online_when_key_set_and_not_forced_offline(monkeypatch):
 def test_router_falls_back_from_smart_to_fast():
     cfg = {
         "model_list": [
-            {"model_name": "smart", "litellm_params": {"model": "openai/smart-x", "api_key": "x", "mock_response": "from smart"}},
-            {"model_name": "fast", "litellm_params": {"model": "openai/fast-x", "api_key": "x", "mock_response": "from fast"}},
+            {"model_name": "smart", "litellm_params": {"model": "groq/openai/gpt-oss-120b", "api_key": "x", "mock_response": "from smart"}},
+            {"model_name": "fast", "litellm_params": {"model": "groq/openai/gpt-oss-20b", "api_key": "x", "mock_response": "from fast"}},
         ],
         "router_settings": {"fallbacks": [{"smart": ["fast"]}], "num_retries": 0},
     }

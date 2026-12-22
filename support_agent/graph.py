@@ -24,7 +24,10 @@ from typing import Optional, TypedDict
 from langchain_core.exceptions import OutputParserException
 from langchain_core.output_parsers import PydanticOutputParser, StrOutputParser
 from langchain_core.runnables import RunnableConfig
+import sqlite3
+
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
@@ -36,7 +39,8 @@ from support_agent.models import is_offline
 from support_agent.ontology import Ontology
 from support_agent.retriever import Chunk, KeywordRetriever, fuse, is_grounded, thresholds
 from support_agent.schemas import Intent
-from support_agent.tools import REFUND_APPROVAL_LIMIT, create_ticket, lookup_order, request_refund
+from support_agent.policy import get_policy
+from support_agent.tools import create_ticket, lookup_order, request_refund
 from support_agent.vector_store import VectorRetriever
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -69,6 +73,7 @@ def order_entities(order: Optional[dict]) -> list[str]:
 
 class SupportState(TypedDict, total=False):
     question: str
+    customer_id: Optional[str]  # from login; orders are only visible to their owner
     query: str
     intent: str
     order_id: Optional[str]
@@ -81,6 +86,8 @@ class SupportState(TypedDict, total=False):
     needs_ticket: bool
     refund_amount: Optional[int]
     approved: Optional[bool]
+    approver: Optional[str]
+    approval_error: Optional[str]
     ticket_id: Optional[str]
     refund_request_id: Optional[str]
     final: str
@@ -113,7 +120,7 @@ def lookup(state: SupportState) -> dict:
     order_id = state.get("order_id")
     if not order_id:
         return {"order": None, "order_missing": False}
-    order = lookup_order.invoke({"order_id": order_id})
+    order = lookup_order.invoke({"order_id": order_id, "customer_id": state.get("customer_id")})
     return {"order": order, "order_missing": order is None}
 
 
@@ -174,15 +181,24 @@ def generate(state: SupportState, config: RunnableConfig) -> dict:
 
 
 def approval(state: SupportState) -> dict:
-    """Pause the graph until a person approves or rejects the refund."""
-    decision = interrupt(
+    """Pause the graph until a named approver approves or rejects the refund.
+
+    Resume with Command(resume={"decision": "approve" | "reject", "approver": "<id>"}).
+    Anyone not listed as an approver in config/policy.yaml counts as a rejection.
+    """
+    limit = get_policy().refund_approval_limit
+    response = interrupt(
         {
-            "reason": f"Refund of {state['refund_amount']} rupees is above {REFUND_APPROVAL_LIMIT}",
+            "reason": f"Refund of {state['refund_amount']} rupees is above {limit}",
             "proposed_answer": state["answer"],
             "options": ["approve", "reject"],
         }
     )
-    return {"approved": str(decision).strip().lower() == "approve"}
+    response = response if isinstance(response, dict) else {"decision": str(response)}
+    approver = response.get("approver")
+    if not get_policy().is_approver(approver):
+        return {"approved": False, "approver": approver, "approval_error": f"not an approver: {approver}"}
+    return {"approved": str(response.get("decision", "")).strip().lower() == "approve", "approver": approver}
 
 
 def finalize(state: SupportState) -> dict:
@@ -193,7 +209,7 @@ def finalize(state: SupportState) -> dict:
         final = "Refund approved by a manager. " + state["answer"]
         if state.get("order") and state.get("refund_amount"):
             result = request_refund.invoke(
-                {"order_id": state["order_id"], "amount": state["refund_amount"], "approved_by": "manager"}
+                {"order_id": state["order_id"], "amount": state["refund_amount"], "approved_by": state.get("approver")}
             )
             if result.startswith("RFD-"):
                 out["refund_request_id"] = result
@@ -221,12 +237,18 @@ def after_grade(state: SupportState) -> str:
 
 def after_generate(state: SupportState) -> str:
     amount = state.get("refund_amount")
-    if amount is not None and amount > REFUND_APPROVAL_LIMIT:
+    if amount is not None and amount > get_policy().refund_approval_limit:
         return "approval"
     return "finalize"
 
 
 # ── graph ────────────────────────────────────────────────────────────────────
+
+def make_checkpointer(path: Path) -> SqliteSaver:
+    """A checkpointer on disk, so a paused approval survives a restart."""
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    return SqliteSaver(sqlite3.connect(str(path), check_same_thread=False))
+
 
 def build_graph(checkpointer=None):
     g = StateGraph(SupportState)

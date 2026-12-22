@@ -40,10 +40,19 @@ class Store:
     def _connect(self) -> sqlite3.Connection:
         return sqlite3.connect(self.path)
 
-    def get_order(self, order_id: str) -> dict | None:
+    def get_order(self, order_id: str, customer_id: str | None) -> dict | None:
+        """The order, only if it belongs to this customer. Anyone else gets None,
+        exactly as for an order that doesn't exist, so nothing leaks."""
+        if not customer_id:
+            return None
         with self._connect() as db:
             row = db.execute("SELECT data FROM orders WHERE order_id = ?", (order_id.upper(),)).fetchone()
-        return json.loads(row[0]) if row else None
+        order = json.loads(row[0]) if row else None
+        return order if order and order.get("customer_id") == customer_id else None
+
+    def order_exists(self, order_id: str) -> bool:
+        with self._connect() as db:
+            return db.execute("SELECT 1 FROM orders WHERE order_id = ?", (order_id.upper(),)).fetchone() is not None
 
     def add_ticket(self, summary: str, order_id: str | None) -> str:
         with self._connect() as db:

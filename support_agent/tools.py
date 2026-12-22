@@ -8,15 +8,15 @@ from typing import Optional
 
 from langchain_core.tools import tool
 
+from support_agent.policy import get_policy
 from support_agent.store import get_store
-
-REFUND_APPROVAL_LIMIT = 5000  # matches data/kb/refund_policy.md
 
 
 @tool
-def lookup_order(order_id: str) -> Optional[dict]:
-    """Look up an order by its id (for example ORD-10001). Returns None if it doesn't exist."""
-    return get_store().get_order(order_id)
+def lookup_order(order_id: str, customer_id: Optional[str]) -> Optional[dict]:
+    """Look up one of this customer's orders by id (for example ORD-10001).
+    Returns None if it doesn't exist or belongs to someone else."""
+    return get_store().get_order(order_id, customer_id)
 
 
 @tool
@@ -27,10 +27,10 @@ def create_ticket(summary: str, order_id: Optional[str] = None) -> str:
 
 @tool
 def request_refund(order_id: str, amount: int, approved_by: Optional[str] = None) -> str:
-    """Record a refund request. Refunds above 5000 rupees need an approver."""
-    store = get_store()
-    if store.get_order(order_id) is None:
+    """Record a refund request. Refunds above the policy limit need a named approver."""
+    store, policy = get_store(), get_policy()
+    if not store.order_exists(order_id):
         return f"Refused: no order {order_id}."
-    if amount > REFUND_APPROVAL_LIMIT and not approved_by:
-        return f"Refused: refunds above {REFUND_APPROVAL_LIMIT} rupees need a manager's approval."
+    if amount > policy.refund_approval_limit and not policy.is_approver(approved_by):
+        return f"Refused: refunds above {policy.refund_approval_limit} rupees need an approver named in the policy."
     return store.add_refund_request(order_id, amount, approved_by)

@@ -21,7 +21,12 @@ def offline(monkeypatch, tmp_path):
     monkeypatch.setenv("SUPPORT_AGENT_DB", str(tmp_path / "runtime.sqlite"))
 
 
+APPROVE = {"decision": "approve", "approver": "mgr-asha"}
+
+
 def run(graph, payload, thread):
+    if isinstance(payload, dict):
+        payload = {"customer_id": "CUST-001", **payload}
     return graph.invoke(payload, {"configurable": {"thread_id": thread}})
 
 
@@ -69,7 +74,7 @@ def test_big_refund_pauses_and_resumes(decision, expected):
     assert "8000" in paused["__interrupt__"][0].value["reason"]
 
     # Resume the same thread later: the checkpointer kept the state.
-    done = run(graph, Command(resume=decision), thread)
+    done = run(graph, Command(resume={"decision": decision, "approver": "mgr-asha"}), thread)
     assert done["approved"] is expected
     if expected:
         assert done["final"].startswith("Refund approved")
@@ -126,14 +131,14 @@ def test_empty_question_makes_no_model_call():
 
 
 def test_order_context_brings_tier_policy():
-    result = run(build_graph(), {"question": "Can I get a free return pickup for ORD-10002?"}, "o1")
+    result = run(build_graph(), {"question": "Can I get a free return pickup for ORD-10002?", "customer_id": "CUST-002"}, "o1")
     assert result["order"]["customer_tier"] == "gold"
     assert "gold_benefits.md" in result["final"]
     assert "free_express_returns -applies_to-> gold" in result["final"]
 
 
 def test_perishable_return_cites_the_exclusion():
-    result = run(build_graph(), {"question": "Can I return the vegetables from ORD-10003?"}, "o2")
+    result = run(build_graph(), {"question": "Can I return the vegetables from ORD-10003?", "customer_id": "CUST-003"}, "o2")
     assert "returns_perishables.md" in result["final"]
     assert "-excludes-> return" in result["final"]
 
@@ -141,7 +146,8 @@ def test_perishable_return_cites_the_exclusion():
 def test_unknown_order_raises_ticket_without_answer_model_call():
     log = UsageLog()
     result = build_graph().invoke(
-        {"question": "Where is my order ORD-99999?"}, {"configurable": {"thread_id": "o3"}, "callbacks": [log]}
+        {"question": "Where is my order ORD-99999?", "customer_id": "CUST-001"},
+        {"configurable": {"thread_id": "o3"}, "callbacks": [log]},
     )
     assert "couldn't find order ORD-99999" in result["final"]
     assert result["ticket_id"] == "TKT-0001"
@@ -151,15 +157,55 @@ def test_unknown_order_raises_ticket_without_answer_model_call():
 def test_approved_refund_with_order_creates_refund_request():
     graph = build_graph()
     thread = str(uuid.uuid4())
-    paused = run(graph, {"question": "I want a refund of 8000 rupees for ORD-10004"}, thread)
+    paused = run(graph, {"question": "I want a refund of 8000 rupees for ORD-10004", "customer_id": "CUST-004"}, thread)
     assert "__interrupt__" in paused
-    done = run(graph, Command(resume="approve"), thread)
+    done = run(graph, Command(resume=APPROVE), thread)
     assert done["refund_request_id"] == "RFD-0001"
     assert "RFD-0001" in done["final"]
 
 
+def test_other_customers_order_is_reported_as_not_found():
+    result = run(build_graph(), {"question": "Where is ORD-10004?", "customer_id": "CUST-001"}, "o5")
+    assert "couldn't find order ORD-10004" in result["final"]
+    assert result.get("order") is None
+
+
+def test_non_approver_resume_is_a_rejection():
+    graph = build_graph()
+    thread = str(uuid.uuid4())
+    run(graph, {"question": "I want a refund of 8000 rupees for ORD-10004", "customer_id": "CUST-004"}, thread)
+    done = run(graph, Command(resume={"decision": "approve", "approver": "intern-ravi"}), thread)
+    assert done["approved"] is False
+    assert done["approval_error"] == "not an approver: intern-ravi"
+    assert done.get("refund_request_id") is None
+
+
+def test_named_approver_is_recorded_on_refund(tmp_path):
+    import sqlite3
+
+    graph = build_graph()
+    thread = str(uuid.uuid4())
+    run(graph, {"question": "I want a refund of 8000 rupees for ORD-10004", "customer_id": "CUST-004"}, thread)
+    run(graph, Command(resume=APPROVE), thread)
+    db = sqlite3.connect(os.environ["SUPPORT_AGENT_DB"])
+    assert db.execute("SELECT approved_by FROM refund_requests").fetchone()[0] == "mgr-asha"
+
+
+def test_paused_approval_survives_a_new_graph_on_same_sqlite(tmp_path):
+    from support_agent.graph import make_checkpointer
+
+    path = tmp_path / "checkpoints.sqlite"
+    thread = "restart-1"
+    first = build_graph(make_checkpointer(path))
+    paused = run(first, {"question": "I want a refund of 8000 rupees for ORD-10004", "customer_id": "CUST-004"}, thread)
+    assert "__interrupt__" in paused
+    second = build_graph(make_checkpointer(path))  # a fresh process would do this
+    done = run(second, Command(resume=APPROVE), thread)
+    assert done["approved"] is True
+
+
 def test_ontology_copy_wins_over_search_duplicate():
-    result = run(build_graph(), {"question": "Can I return the vegetables from ORD-10003?"}, "o4")
+    result = run(build_graph(), {"question": "Can I return the vegetables from ORD-10003?", "customer_id": "CUST-003"}, "o4")
     first = result["chunks"][0]
     assert first["method"] == "ontology"
     assert "cannot be returned" in first["text"]
