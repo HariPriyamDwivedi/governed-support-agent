@@ -1,0 +1,17 @@
+# docker compose up --build
+# Works with no .env (offline fake model). Add GROQ_API_KEY to .env to go live.
+services:
+  api:
+    build: .
+    ports: ["127.0.0.1:8000:8000"]   # this machine only
+    env_file:
+      - {path: .env, required: false}
+    volumes: ["agent-data:/app/var"]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+volumes:
+  agent-data:

@@ -1,0 +1,14 @@
+.env
+.git
+.venv
+.secret
+.audit
+.traces
+.cache
+.chroma
+.superpowers
+**/*.sqlite*
+**/__pycache__
+tests
+evals
+docs
