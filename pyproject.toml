@@ -16,6 +16,10 @@ dependencies = [
     "fastembed>=0.10",
     "networkx>=3.4",
     "langgraph-checkpoint-sqlite>=3.2",
+    "presidio-analyzer>=2.2.366",
+    "spacy>=3.8,<3.9",
+    # spaCy's small English model, for finding names and places (12.8 MB).
+    "en_core_web_sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl",
 ]
 
 [project.optional-dependencies]

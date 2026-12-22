@@ -1,0 +1,58 @@
+"""All values here are made up. The Aadhaar number only passes the checksum;
+4111 1111 1111 1111 is the standard test card number."""
+
+import pytest
+
+from support_agent.pii import Redactor, restore
+from support_agent.policy import get_policy
+
+
+@pytest.fixture(scope="module")
+def redactor():
+    return Redactor(get_policy())
+
+
+def test_redacts_indian_mobile_email_and_name(redactor):
+    r = redactor.redact("Hi, I'm Priya Sharma, call me on 9876543210 or mail priya.s@example.com", {})
+    assert "9876543210" not in r.text and "priya.s@example.com" not in r.text and "Priya Sharma" not in r.text
+    assert "<PHONE_NUMBER_1>" in r.text and "<EMAIL_ADDRESS_1>" in r.text and "<PERSON_1>" in r.text
+    assert r.found == {"PERSON": 1, "PHONE_NUMBER": 1, "EMAIL_ADDRESS": 1}
+
+
+def test_aadhaar_pan_upi_ifsc(redactor):
+    r = redactor.redact(
+        "My aadhaar is 2345 6789 0124, PAN ABCPK1234F, refund to UPI priya@okaxis, IFSC HDFC0001234", {}
+    )
+    for raw in ("2345 6789 0124", "ABCPK1234F", "priya@okaxis", "HDFC0001234"):
+        assert raw not in r.text
+    assert {"IN_AADHAAR", "IN_PAN", "UPI_ID", "IFSC_CODE"} <= set(r.found)
+
+
+def test_order_ids_and_amounts_are_not_pii(redactor):
+    text = "Refund of 8000 rupees for ORD-10004 please"
+    assert redactor.redact(text, {}).text == text
+
+
+def test_same_value_same_placeholder(redactor):
+    mapping: dict[str, str] = {}
+    first = redactor.redact("call 9876543210", mapping)
+    second = redactor.redact("again, 9876543210, or 9123456780", first.mapping)
+    assert "<PHONE_NUMBER_1>" in second.text and "<PHONE_NUMBER_2>" in second.text
+    assert second.text.count("<PHONE_NUMBER_1>") == 1
+
+
+def test_card_number_is_blocked(redactor):
+    r = redactor.redact("my card is 4111 1111 1111 1111", {})
+    assert r.blocked == ["CREDIT_CARD"]
+    assert "4111" not in r.text
+
+
+def test_restore_round_trip(redactor):
+    original = "Call me on 9876543210 about ORD-10002"
+    r = redactor.redact(original, {})
+    assert restore(r.text, r.mapping) == original
+
+
+def test_order_id_is_never_taken_for_a_place(redactor):
+    text = "can I get a free return pickup for ORD-10002?"
+    assert redactor.redact(text, {}).text == text

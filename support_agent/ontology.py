@@ -7,7 +7,7 @@ payment methods, actions, policies) and relations such as
 Given the entities in a question and in the customer's order, policies_for()
 returns the policies linked to them, with the links as a readable path, so the
 answer can cite why a rule applies. A policy must touch something the customer
-asked about; the order only adds weight. Exclusions that touch the request are
+asked about, or be named by them ("free return pickup"); the order only adds weight. Exclusions that touch the request are
 always kept, so a benefit never hides a rule that takes it away.
 """
 
@@ -84,7 +84,8 @@ class Ontology:
             if spec.get("type") != "Policy":
                 continue
             edges = self._edges(node)
-            if not any(dst in asked for dst, _ in edges):
+            named = node in asked  # the customer named this policy ("free return pickup")
+            if not named and not any(dst in asked for dst, _ in edges):
                 continue  # the customer didn't ask about anything this policy touches
             touched = [(dst, rel) for dst, rel in edges if dst in known]
             hits.append(
@@ -92,7 +93,7 @@ class Ontology:
                     policy=node,
                     doc=spec["doc"],
                     path=[f"{node} -{rel}-> {dst}" for dst, rel in touched],
-                    score=sum(2 if dst in asked else 1 for dst, _ in touched),
+                    score=(3 if named else 0) + sum(2 if dst in asked else 1 for dst, _ in touched),
                     excludes=any(rel == "excludes" for _, rel in touched),
                 )
             )

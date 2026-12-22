@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
@@ -39,8 +40,15 @@ class Store:
             for order in json.loads(ORDERS_SEED.read_text()):
                 db.execute("INSERT INTO orders VALUES (?, ?)", (order["order_id"], json.dumps(order)))
 
-    def _connect(self) -> sqlite3.Connection:
-        return sqlite3.connect(self.path)
+    @contextmanager
+    def _connect(self):
+        """Commit on success, roll back on error, and always close."""
+        db = sqlite3.connect(self.path)
+        try:
+            with db:
+                yield db
+        finally:
+            db.close()
 
     def get_order(self, order_id: str, customer_id: str | None) -> dict | None:
         """The order, only if it belongs to this customer. Anyone else gets None,

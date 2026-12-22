@@ -41,11 +41,11 @@ entities:
   # policies
   refund_window:            {type: Policy, doc: refund_policy.md}
   refund_approval:          {type: Policy, doc: refund_policy.md}
-  free_express_returns:     {type: Policy, doc: gold_benefits.md}
-  free_express_delivery:    {type: Policy, doc: gold_benefits.md}
-  priority_support:         {type: Policy, doc: membership_tiers.md}
+  free_express_returns:     {type: Policy, doc: gold_benefits.md, aliases: [free return, free returns, return pickup, free pickup]}
+  free_express_delivery:    {type: Policy, doc: gold_benefits.md, aliases: [free express delivery, free delivery]}
+  priority_support:         {type: Policy, doc: membership_tiers.md, aliases: [priority support]}
   no_perishable_returns:    {type: Policy, doc: returns_perishables.md}
-  perishable_quality_claim: {type: Policy, doc: damaged_items.md}
+  perishable_quality_claim: {type: Policy, doc: damaged_items.md, aliases: [quality claim, spoiled, rotten]}
   electronics_returns:      {type: Policy, doc: returns_electronics.md}
   electronics_warranty:     {type: Policy, doc: electronics_warranty.md}
   packaged_returns:         {type: Policy, doc: packaged_food.md}

@@ -67,3 +67,9 @@ def test_unknown_entity_in_relation_names_it(tmp_path):
     bad.write_text("entities:\n  gold: {type: CustomerTier, aliases: [gold]}\nrelations:\n  - [ghost, applies_to, gold]\n")
     with pytest.raises(ValueError, match="ghost"):
         Ontology.load(bad)
+
+
+def test_a_policy_named_in_the_question_ranks_first(onto):
+    found = onto.find_entities("can I get a free return pickup for my headphones?")
+    hits = onto.policies_for(found, context=["gold", "metro", "electronics"])
+    assert hits[0].policy == "free_express_returns"
