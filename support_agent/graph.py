@@ -2,7 +2,7 @@ r"""A customer-support agent built with LangGraph.
 
 Flow:
     guard_input --(injection or blocked topic)--> finalize
-                \--> classify -> lookup -> retrieve -> grade --(weak)--> rewrite -> retrieve (one retry)
+                \--> follow_up -> classify -> lookup -> retrieve -> grade --(weak)--> rewrite -> retrieve (one retry)
                                                           \--(good or out of retries)--> generate
     generate -> guard_output --(big refund)--> approval (pauses for a named approver) -> finalize
                              \--(otherwise)-------------------------------------------> finalize
@@ -12,6 +12,8 @@ classify and rewrite use the cheap "fast" group, generate uses "smart".
 retrieve combines keyword search, vector search and the ontology (policies
 that apply to what was asked and to the customer's order). Tools for orders,
 tickets and refunds are called by nodes, never chosen by the model.
+follow_up reads the last few turns and fills in what "it" means. Amounts and
+refund requests only ever count if they are in the customer's current message.
 Nodes take the run's config and pass it to their chains, so callbacks such
 as UsageLog see every call.
 """
@@ -33,8 +35,8 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
 from support_agent.models import get_chat_model
-from support_agent.offline_model import DONT_KNOW, rule_classify
-from support_agent.prompts import ANSWER_PROMPT, CLASSIFY_PROMPT, REWRITE_PROMPT
+from support_agent.offline_model import DONT_KNOW, amounts, asks_for_refund, rule_classify, rule_follow_up
+from support_agent.prompts import ANSWER_PROMPT, CLASSIFY_PROMPT, FOLLOW_UP_PROMPT, REWRITE_PROMPT
 from support_agent.budget import BudgetExceeded
 from support_agent.embeddings import get_embeddings
 from support_agent.guardrails import blocked_topic, check_answer, injection_score
@@ -49,6 +51,8 @@ from support_agent.vector_store import VectorRetriever
 ROOT = Path(__file__).resolve().parent.parent
 KB_DIR = ROOT / "data" / "kb"
 MAX_REWRITES = 1          # how many times we retry with a rewritten query
+HISTORY_TURNS = 3         # how many earlier turns a follow-up can refer to
+HISTORY_CHARS = 300       # how much of each earlier message is kept
 TROUBLE_MESSAGE = "I'm having trouble answering right now, so I've raised a ticket for you."
 UNSURE_MESSAGE = "I'm not certain about that, so I've raised a ticket for a person to check."
 INJECTION_MESSAGE = (
@@ -80,7 +84,9 @@ def order_entities(order: Optional[dict]) -> list[str]:
 
 
 class SupportState(TypedDict, total=False):
-    question: str
+    question: str  # what the customer wrote
+    asked: str  # the same, with "it" filled in from earlier turns
+    history: list[dict]  # the last few turns: question, answer, order_id
     customer_id: Optional[str]  # from login; orders are only visible to their owner
     query: str
     intent: str
@@ -95,6 +101,7 @@ class SupportState(TypedDict, total=False):
     blocked_reason: Optional[str]  # prompt_injection, topic:<name>
     guard_reasons: list[str]  # why guard_output replaced the answer
     refund_amount: Optional[int]
+    wants_refund: bool
     approved: Optional[bool]
     approver: Optional[str]
     approval_error: Optional[str]
@@ -109,7 +116,7 @@ class SupportState(TypedDict, total=False):
 # turns, so without this reset an approval, ticket or order from one question
 # would still be there for the next one.
 FRESH_TURN: dict = {
-    "query": "", "intent": "other", "order_id": None, "order": None, "order_missing": False,
+    "asked": "", "wants_refund": False, "query": "", "intent": "other", "order_id": None, "order": None, "order_missing": False,
     "chunks": [], "grounded": False, "rewrites": 0, "answer": "", "needs_ticket": False,
     "blocked_reason": None, "guard_reasons": [], "refund_amount": None, "approved": None,
     "approver": None, "approval_error": None, "ticket_id": None, "refund_request_id": None, "final": "",
@@ -135,9 +142,51 @@ def _check_input(question: str) -> dict:
     return {"blocked_reason": None}
 
 
+def _flat(text: str) -> str:
+    return " ".join(text.split())[:HISTORY_CHARS]
+
+
+def follow_up(state: SupportState, config: RunnableConfig) -> dict:
+    """Make a follow-up stand on its own. The first question needs no model call."""
+    question, history = state["question"], state.get("history") or []
+    if not history or not question.strip():
+        return {"asked": question}
+    lines = []
+    for turn in history:
+        lines += [f"Customer: {turn['question']}", f"Agent: {turn['answer']}"]
+        if turn["order_id"]:
+            lines.append(f"Order: {turn['order_id']}")
+    chain = FOLLOW_UP_PROMPT | get_chat_model("fast") | StrOutputParser()
+    try:
+        asked = chain.invoke({"earlier": "\n".join(lines), "question": question}, config).strip()
+    except BudgetExceeded:
+        raise  # the cost ceiling ends the request; SupportAgent handles it
+    except Exception:
+        orders = [turn["order_id"] for turn in history if turn["order_id"]]
+        asked = rule_follow_up(question, history[-1]["question"], orders[-1] if orders else None)
+    return {"asked": asked or question}
+
+
+def _money(state: SupportState, intent: Intent) -> dict:
+    """The refund amount and whether they want it now. On a follow-up, both must
+    come from the current message: an amount from earlier turns, or a request
+    the rewrite made up, must never start a refund."""
+    if intent.intent != "refund" or intent.refund_amount is None:
+        return {"refund_amount": None, "wants_refund": False}
+    amount, question = intent.refund_amount, state["question"]
+    wants = intent.wants_refund_now if intent.wants_refund_now is not None else asks_for_refund(state["asked"])
+    history = state.get("history") or []
+    if history:
+        earlier = amounts(" ".join(f"{t['question']} {t['answer']}" for t in history))
+        if amount in earlier and amount not in amounts(question):
+            return {"refund_amount": None, "wants_refund": False}
+        wants = wants and asks_for_refund(question)
+    return {"refund_amount": amount, "wants_refund": wants}
+
+
 def classify(state: SupportState, config: RunnableConfig) -> dict:
     """Intent, refund amount and order id, from the fast model."""
-    question = state["question"]
+    question = state["asked"]
     if not question.strip():
         return {"query": question, "rewrites": 0, "intent": "other", "refund_amount": None, "order_id": None}
 
@@ -152,7 +201,7 @@ def classify(state: SupportState, config: RunnableConfig) -> dict:
         "query": question,
         "rewrites": 0,
         "intent": intent.intent,
-        "refund_amount": intent.refund_amount if intent.intent == "refund" else None,
+        **_money(state, intent),
         "order_id": intent.order_id.upper() if intent.order_id else None,
     }
 
@@ -170,7 +219,7 @@ def retrieve(state: SupportState) -> dict:
     """Keyword + vector search, fused, plus the policies the ontology says apply."""
     query, k = state["query"], thresholds()["fused_k"]
     fused = fuse(keyword_retriever.search(query, k=3), vector_retriever().search(query, k=3), k=k)
-    hits = ontology.policies_for(ontology.find_entities(state["question"]), context=order_entities(state.get("order")))
+    hits = ontology.policies_for(ontology.find_entities(state["asked"]), context=order_entities(state.get("order")))
     from_graph = ontology.chunks_for(hits)
     # Ontology chunks first: they are the rules that apply to this customer, and
     # they carry the path that explains why. A search hit for the same paragraph
@@ -197,20 +246,20 @@ def order_chunk(order: dict) -> Chunk:
 def grade(state: SupportState) -> dict:
     """Is any chunk strong enough to answer from, by its own method's standard?"""
     chunks = [Chunk(**c) for c in state.get("chunks") or []]
-    return {"grounded": is_grounded(chunks, query=state.get("query") or state["question"])}
+    return {"grounded": is_grounded(chunks, query=state.get("query") or state["asked"])}
 
 
 def rewrite(state: SupportState, config: RunnableConfig) -> dict:
     """Ask the fast model for a query in the words our documents use."""
-    if not state["question"].strip():
-        return {"query": state["question"], "rewrites": state.get("rewrites", 0) + 1}
+    if not state["asked"].strip():
+        return {"query": state["asked"], "rewrites": state.get("rewrites", 0) + 1}
     chain = REWRITE_PROMPT | get_chat_model("fast") | StrOutputParser()
     try:
-        query = chain.invoke({"question": state["question"]}, config).strip() or state["question"]
+        query = chain.invoke({"question": state["asked"]}, config).strip() or state["asked"]
     except BudgetExceeded:
         raise  # the cost ceiling ends the request; SupportAgent handles it
     except Exception:
-        query = state["question"]  # a failed rewrite just means one more try with the same words
+        query = state["asked"]  # a failed rewrite just means one more try with the same words
     return {"query": query, "rewrites": state.get("rewrites", 0) + 1}
 
 
@@ -232,7 +281,7 @@ def generate(state: SupportState, config: RunnableConfig) -> dict:
     context = "\n".join(context_line(c) for c in chunks)
     chain = ANSWER_PROMPT | get_chat_model("smart") | StrOutputParser()
     try:
-        return {"answer": chain.invoke({"question": state["question"], "context": context}, config), "needs_ticket": False}
+        return {"answer": chain.invoke({"question": state["asked"], "context": context}, config), "needs_ticket": False}
     except BudgetExceeded:
         raise  # the cost ceiling ends the request; SupportAgent handles it
     except Exception:
@@ -279,8 +328,23 @@ def approval(state: SupportState) -> dict:
     return {"approved": str(response.get("decision", "")).strip().lower() == "approve", "approver": approver}
 
 
+def _small_refund(state: SupportState) -> tuple[str, Optional[str], bool]:
+    """Record a refund that needs no manager. Returns what to tell the customer
+    (recorded, never paid), the request id, and whether a person must look."""
+    if not state.get("wants_refund") or state.get("order_missing"):
+        return "", None, False
+    if not state.get("order"):
+        return " To record a refund request, please send the order id and the amount in one message.", None, False
+    result = request_refund.invoke({"order_id": state["order_id"], "amount": state["refund_amount"]})
+    if result.startswith("RFD-"):
+        text = f" I've recorded refund request {result}: {state['refund_amount']} rupees for {state['order_id']}."
+        return f"{text} Support will review it.", result, False
+    return " I couldn't record that refund amount for this order, so a person will check it.", None, True
+
+
 def finalize(state: SupportState) -> dict:
     out: dict = {}
+    needs_ticket = state.get("needs_ticket")
     if state.get("approved") is False:
         final = "A manager reviewed this refund and did not approve it. Support will contact you."
     elif state.get("approved") is True:
@@ -294,19 +358,31 @@ def finalize(state: SupportState) -> dict:
                 final += f" Refund request: {result}."
     else:
         final = state["answer"]
+        if not state.get("blocked_reason"):
+            text, request_id, check = _small_refund(state)
+            final += text
+            needs_ticket = needs_ticket or check
+            if request_id:
+                out["refund_request_id"] = request_id
 
-    if state.get("needs_ticket"):
+    if needs_ticket:
         ticket = create_ticket.invoke({"summary": state["question"][:500], "order_id": state.get("order_id")})
         out["ticket_id"] = ticket
         final += f" Ticket: {ticket}."
     out["final"] = final
+    if not state.get("blocked_reason"):
+        turn = {
+            "question": _flat(state["question"]), "answer": _flat(final),
+            "order_id": state["order_id"] if state.get("order") else None,
+        }
+        out["history"] = [*(state.get("history") or []), turn][-HISTORY_TURNS:]
     return out
 
 
 # ── routing ──────────────────────────────────────────────────────────────────
 
 def after_guard_input(state: SupportState) -> str:
-    return "finalize" if state.get("blocked_reason") else "classify"
+    return "finalize" if state.get("blocked_reason") else "follow_up"
 
 
 def after_grade(state: SupportState) -> str:
@@ -336,6 +412,7 @@ def build_graph(checkpointer=None):
     g = StateGraph(SupportState)
     g.add_node("guard_input", guard_input)
     g.add_node("guard_output", guard_output)
+    g.add_node("follow_up", follow_up)
     g.add_node("classify", classify)
     g.add_node("lookup", lookup)
     g.add_node("retrieve", retrieve)
@@ -346,7 +423,8 @@ def build_graph(checkpointer=None):
     g.add_node("finalize", finalize)
 
     g.add_edge(START, "guard_input")
-    g.add_conditional_edges("guard_input", after_guard_input, ["classify", "finalize"])
+    g.add_conditional_edges("guard_input", after_guard_input, ["follow_up", "finalize"])
+    g.add_edge("follow_up", "classify")
     g.add_edge("classify", "lookup")
     g.add_edge("lookup", "retrieve")
     g.add_edge("retrieve", "grade")

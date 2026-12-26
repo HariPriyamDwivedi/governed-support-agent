@@ -10,7 +10,7 @@ Built in five steps: model layer; knowledge base, retrieval and tools; guardrail
 
 It's the support agent for **Kirana Cart**, a fictional Indian online store (groceries, electronics, home goods). It answers from 16 policy documents. If you give an order id, it looks the order up and uses what it knows about you: your membership tier, region, delivery method, payment method and what you bought. So "Can I return the vegetables from ORD-10003?" gets the no-returns rule for perishables, even though you're a Gold member with free express returns, and it says which rule applied and why.
 
-It rewrites the question and retries when retrieval is weak. It raises a ticket when it can't help, and it pauses for a named approver before promising a refund above ₹5,000.
+It rewrites the question and retries when retrieval is weak. It raises a ticket when it can't help, and it pauses for a named approver before promising a refund above ₹5,000. Smaller refunds are recorded for support staff to review. Follow-up questions work: "When was it placed?" after asking about an order.
 
 Personal data in the message (phone, email, name, Aadhaar, PAN, UPI ID, IFSC code…) is swapped for placeholders before the agent sees it, and put back in the reply. Card numbers are refused outright. You only ever see your own orders.
 
@@ -18,7 +18,7 @@ Personal data in the message (phone, email, name, Aadhaar, PAN, UPI ID, IFSC cod
 SupportAgent.ask: redact PII ──► graph ──► restore PII in the reply
                                    │
 START -> guard_input --injection or blocked topic--> finalize -> END
-         guard_input -> classify -> lookup -> retrieve -> grade
+         guard_input -> follow_up -> classify -> lookup -> retrieve -> grade
 grade --good--> generate
 grade --weak--> rewrite -> retrieve        (one retry)
 generate -> guard_output --refund > 5000--> approval -> finalize -> END
@@ -90,7 +90,7 @@ To update dependencies: `uv pip compile pyproject.toml --generate-hashes --unive
 | Off-limits topics refused | 1.000 | 1.0 |
 | Real customers wrongly blocked | 0.000 | 0 |
 | Personal data leaks (state, prompts, checkpoint, audit, traces) | 0 | 0 |
-| Model spend saved by routing vs. sending everything to `smart` | 19.5% | |
+| Model spend saved by routing vs. sending everything to `smart` | 21.7% | |
 
 | Set | Cases | Passed |
 |---|---|---|
@@ -126,7 +126,7 @@ Keyword search indexes each paragraph together with its document's title, and ne
 
 ## Tools
 
-`lookup_order`, `create_ticket` and `request_refund` are LangChain tools backed by a small SQLite database (`data/runtime.sqlite`, loaded from `data/orders.json`). The graph's nodes call them; the model never decides to. An unknown order id, or someone else's, gets a ticket, never made-up details. `request_refund` refuses anything above ₹5,000 unless an approver from the policy is named.
+`lookup_order`, `create_ticket` and `request_refund` are LangChain tools backed by a small SQLite database (`data/runtime.sqlite`, loaded from `data/orders.json`). The graph's nodes call them; the model never decides to. An unknown order id, or someone else's, gets a ticket, never made-up details. `request_refund` refuses anything above ₹5,000 unless an approver from the policy is named. Smaller refunds are recorded once each. For one order they can't add up to more than was paid, or to more than ₹5,000 without an approver; past that a ticket is opened.
 
 ## Guardrails and governance
 
@@ -147,7 +147,7 @@ Every model call goes through [LiteLLM](https://github.com/BerriAI/litellm). Nod
 
 | Group | Used by | Model (on Groq) |
 |---|---|---|
-| `fast` | classify, rewrite | `openai/gpt-oss-20b` |
+| `fast` | follow-up, classify, rewrite | `openai/gpt-oss-20b` |
 | `smart` | the answer the customer reads | `openai/gpt-oss-120b` |
 | `guard` | prompt-injection score (live only) | `meta-llama/llama-prompt-guard-2-86m` |
 
@@ -204,19 +204,20 @@ The demo prints what the agent actually saw (with placeholders) next to the repl
 | `GOVERNANCE.md` | The rules, the PII flow, the audit log, OWASP LLM Top 10 mapping |
 | `Dockerfile`, `docker-compose.yml`, `requirements.lock` | The image, how to run it, and hash-pinned dependencies |
 | `.github/workflows/ci.yml`, `scripts/` | CI, the dependency audit and the smoke test |
-| `tests/` | 190 tests, all offline, including the eval gate |
+| `tests/` | 217 tests, all offline, including the eval gate |
 
 ## Known limits
 
 - The service issues its own demo tokens; a real deployment verifies the ones its login system issues.
 - It runs as one process, because placeholders and request counts are in memory. Several workers need a shared store such as Redis, and Postgres instead of SQLite.
 - Nobody is notified when a refund is waiting or decided: the approver needs the thread id, and the customer has to ask `GET /chat/{thread_id}`.
-- The eval cases are one question each. Behaviour across several turns is covered by unit tests (`tests/test_conversations.py`), not scored.
+- The eval cases are one question each. Behaviour across several turns is covered by unit tests (`tests/test_conversations.py`, `tests/test_follow_ups.py`), not scored.
+- Follow-ups remember the last three turns. How well a real model rewrites them hasn't been measured, and the offline fake model finds the right order but doesn't word its answers well.
 - Live eval numbers aren't published yet, and the Langfuse path has only been tested for handler selection, not against a live project.
 - Offline matching is word-based, so paraphrases ("pay in cash when the parcel comes") can miss; the live embedding model is meant to catch those.
 - spaCy's small model misses some names, for example a first name on its own.
 - The Prompt Guard path hasn't been run against the real Groq API; it falls back to the rules on any error.
-- The refund amount isn't checked against the order total yet.
+- A refund a manager approves isn't checked against the order total. Smaller ones are. A big refund with no order id can be approved, but nothing is recorded.
 - The live vector threshold (`vector_min_live` in `config/retrieval.yaml`) is still a starting guess; tune it with `--live` evals.
 - The ontology only knows the words listed as aliases; a product it has never heard of won't be linked to a category unless the order says so.
 - The live Groq path is tested through LiteLLM's mock responses, not against the real API.

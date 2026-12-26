@@ -79,6 +79,29 @@ class Store:
             cur = db.execute("INSERT INTO tickets (summary, order_id) VALUES (?, ?)", (summary, order_id))
         return f"TKT-{cur.lastrowid:04d}"
 
+    def add_small_refund(self, order_id: str, amount: int, limit: int) -> str | None:
+        """Record a refund no manager has seen, for support staff to handle.
+
+        The same request again returns the id it already has. Returns None if
+        this order's refunds would pass what was paid, or if the ones without
+        an approver would add up to more than the limit. Checked and written
+        in one transaction, so two requests at once can't both slip through."""
+        order_id = order_id.upper()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT data FROM orders WHERE order_id = ?", (order_id,)).fetchone()
+            earlier = db.execute(
+                "SELECT id, amount, approved_by FROM refund_requests WHERE order_id = ?", (order_id,)
+            ).fetchall()
+            unapproved = {asked: rid for rid, asked, by in earlier if by is None}
+            if amount in unapproved:
+                return f"RFD-{unapproved[amount]:04d}"
+            paid = sum(item["price"] for item in json.loads(row[0])["items"]) if row else 0
+            if amount + sum(asked for _, asked, _ in earlier) > paid or amount + sum(unapproved) > limit:
+                return None
+            cur = db.execute("INSERT INTO refund_requests (order_id, amount) VALUES (?, ?)", (order_id, amount))
+        return f"RFD-{cur.lastrowid:04d}"
+
     def add_refund_request(self, order_id: str, amount: int, approved_by: str | None) -> str:
         with self._connect() as db:
             cur = db.execute(

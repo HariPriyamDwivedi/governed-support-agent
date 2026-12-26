@@ -27,10 +27,16 @@ def create_ticket(summary: str, order_id: Optional[str] = None) -> str:
 
 @tool
 def request_refund(order_id: str, amount: int, approved_by: Optional[str] = None) -> str:
-    """Record a refund request. Refunds above the policy limit need a named approver."""
+    """Record a refund request. Refunds above the policy limit need a named approver;
+    smaller ones are recorded for support staff, once each, up to what was paid."""
     store, policy = get_store(), get_policy()
     if not store.order_exists(order_id):
         return f"Refused: no order {order_id}."
+    if amount <= 0:
+        return "Refused: the amount must be more than zero."
     if amount > policy.refund_approval_limit and not policy.is_approver(approved_by):
         return f"Refused: refunds above {policy.refund_approval_limit} rupees need an approver named in the policy."
-    return store.add_refund_request(order_id, amount, approved_by)
+    if policy.is_approver(approved_by):
+        return store.add_refund_request(order_id, amount, approved_by)
+    recorded = store.add_small_refund(order_id, amount, policy.refund_approval_limit)
+    return recorded or "Refused: this order's refunds would add up to more than was paid, or than staff may approve."
