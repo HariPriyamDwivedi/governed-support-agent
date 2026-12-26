@@ -34,7 +34,7 @@ def test_an_approval_covers_one_refund_only():
     later = agent.ask("How long does express shipping take?", "CUST-004", "c1")
     assert "approved" not in later.text and later.refund_request_id is None
     agent.ask("I want a refund of 100 rupees for ORD-10004", "CUST-004", "c1")
-    assert refunds() == [(8000, "mgr-asha")]
+    assert refunds() == [(8000, "mgr-asha"), (100, None)]  # recorded, but not under the manager's name
 
 
 def test_a_rejection_or_ticket_does_not_stick():

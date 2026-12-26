@@ -21,6 +21,7 @@ A LangGraph graph answers customer-support questions for a fictional store, usin
                        ▼                                              │
 ┌──────────────────────────────── graph.py (LangGraph) ─────────────────────────────────┐
 │ guard_input ─blocked─► finalize      (injection rules + Prompt Guard; blocked topics) │
+│ follow_up (fast; only when there are earlier turns) ─► then:                          │
 │ classify ─► lookup ─► retrieve ─► grade ─good─► generate ─► guard_output ─► approval  │
 │   (fast)    │ tool       │  ▲        │ weak       (smart)     │       (interrupt)     │
 │             │            │  └ rewrite◄┘ (fast)                └─otherwise─► finalize ◄┘│
@@ -48,7 +49,7 @@ A LangGraph graph answers customer-support questions for a fictional store, usin
 | `audit.py`, `budget.py` | `AuditLog.record/verify`, CLI; `BudgetGuard` callback |
 | `tracing.py` | `LocalTracer` (graph / node / llm / tool spans), `make_tracer()` picks Langfuse when keys are set |
 | `evals/` | `datasets.py` (strict case schema), `run.py` (one fresh DB, checkpoint, audit and trace per case), `scoring.py`, `thresholds.yaml` |
-| `graph.py` | State, the ten nodes, the routing functions, `build_graph()`, `make_checkpointer()` |
+| `graph.py` | State, the eleven nodes, the routing functions, `build_graph()`, `make_checkpointer()` |
 | `retriever.py` | Paragraph chunks; TF-IDF search; `fuse()` (reciprocal rank fusion); `is_grounded()` |
 | `vector_store.py` | Chroma collection per version of the knowledge base; cosine similarity search |
 | `embeddings.py` | `FastEmbedEmbeddings` (bge-small, live) and `HashingEmbeddings` (offline) |
@@ -62,6 +63,7 @@ Question from customer CUST-003: "Can I return the vegetables from ORD-10003? Ca
 
 0. **SupportAgent.ask**: Presidio finds the phone number. The question becomes "… Call me on <PHONE_NUMBER_1>.", and the mapping stays in memory. An audit `request` line records `{"PHONE_NUMBER": 1}`, never the number. A card number would stop everything here with a safety message.
 0. **guard_input**: injection score from rules (and Prompt Guard when live) is under 0.5, and no blocked topic, so it carries on.
+0. **follow_up**: this is the first question, so it passes through with no model call. Later in a conversation, the fast model fills in what "it" means.
 1. **classify** (`fast`): intent `other`, order id `ORD-10003`, no refund amount. It falls back to rules if the JSON can't be parsed.
 2. **lookup** (tool): `lookup_order("ORD-10003", "CUST-003")` returns the order. An unknown id, or one belonging to another customer, sets `order_missing`. The two cases look the same.
 3. **retrieve** (no model):
@@ -82,7 +84,7 @@ Question from customer CUST-003: "Can I return the vegetables from ORD-10003? Ca
 7. **approval** (only for refunds above the limit): `interrupt()`. The graph is saved to SQLite and resumed with `{"decision", "approver"}`. An approver not in the policy counts as a rejection.
 _Also in retrieve:_ the customer's own order becomes one more context passage, last, so the answer can say "ORD-10003 was delivered on…" and "where is my order?" has something to answer from.
 
-8. **finalize**: opens a ticket if one is flagged. After an approval, it records a refund request with the approver's id.
+8. **finalize**: opens a ticket if one is flagged. After an approval, it records a refund request with the approver's id. A refund within the limit is recorded without one, for support staff. It also saves a short copy of the turn for follow-ups.
 9. **SupportAgent**: writes `model_call`, `tool` and `reply` audit lines, swaps `<PHONE_NUMBER_1>` back to the customer's number, and returns the reply.
 
 ## Decisions and tradeoffs
@@ -101,7 +103,7 @@ _Also in retrieve:_ the customer's own order becomes one more context passage, l
 
 **fastembed bge-small, live only; hashing embeddings in tests.** bge-small is about 67 MB, runs on CPU and needs no API key or per-call cost. Tests use a deterministic hashing embedding instead of mocking: Chroma, fusion and grounding all run for real, offline and repeatably. Cost: the hashing embedding is lexical, so tests don't measure semantic quality. Evals will, against the real model.
 
-**Tools called by nodes, not chosen by the model.** Looking up an order, opening a ticket and recording a refund have clear triggers (an order id was given, something failed, a manager approved). Letting the model decide when to call them adds a way to get it wrong and a model call, and buys nothing here. Code decides; the tools are still LangChain `@tool`s, so a model-driven agent can use them later. `request_refund` checks the approval limit itself, so even a wrong caller can't skip the manager.
+**Tools called by nodes, not chosen by the model.** Looking up an order, opening a ticket and recording a refund have clear triggers (an order id was given, something failed, a manager approved, a small refund was asked for). Letting the model decide when to call them adds a way to get it wrong and a model call, and buys nothing here. Code decides; the tools are still LangChain `@tool`s, so a model-driven agent can use them later. `request_refund` checks the approval limit itself, so even a wrong caller can't skip the manager.
 
 **Redact before the graph, in a wrapper, not inside a node.** If redaction were a node, the raw question would already be in the graph's input state and so in the checkpointer. Redacting outside means no code path anywhere sees the raw value: models, saved state, tickets, logs, traces. Cost: the mapping has to live somewhere. It lives in the wrapper's memory only, so after a restart replies show placeholders instead of values. That's a safe failure.
 
@@ -131,6 +133,12 @@ _Also in retrieve:_ the customer's own order becomes one more context passage, l
 
 **State is reset at the start of every turn.** The checkpointer keeps graph state between questions, which is what lets a refund wait for days. It also meant that an approval from one question was still set for the next, so a second refund was recorded under a manager who never saw it. `guard_input` now clears everything a turn works out for itself (`FRESH_TURN`). The evals missed this because each case was a single question; `tests/test_conversations.py` covers several turns.
 
+**Rewrite the follow-up, don't send the whole chat.** From the second message on, the fast model turns "when was it placed?" into a question that stands alone, using the last three turns cut to 300 characters each. Search needs that anyway, since "it" matches nothing, and the prompts stay small however long the chat gets. Cost: one more small model call per follow-up, and anything older than three turns is forgotten.
+
+**Memory can name the order, never the money.** The rewrite is a model's output, so it isn't trusted with refunds. On a follow-up, an amount seen in earlier turns counts only if the customer writes it again, and the current message itself must ask for a refund. Cost: "yes, do that" isn't enough; the customer has to state the amount.
+
+**Small refunds are requests, not payments.** The policy lets support staff approve up to ₹5,000, so the agent records the request and says a person will review it. The checks (same request once, not more than was paid, no splitting past the limit) run in the same database transaction as the insert, so parallel requests can't slip through.
+
 **One request at a time per conversation, many conversations at once.** Endpoints run in a thread pool. Each run has its own trace and cost record, and a lock per conversation means two managers approving together produce one refund and one 409. A question asked while a refund waits gets the "waiting" reply instead of quietly dropping the refund.
 
 **FastAPI, not Flask or LangServe.** Request and response shapes are Pydantic models, so bad input is refused before any code runs and `/docs` comes free. Flask would need that added. LangServe exposes a chain directly, which is the wrong shape here: this API has to hide the graph's state, not publish it.
@@ -155,4 +163,5 @@ _Also in retrieve:_ the customer's own order becomes one more context passage, l
 - The ontology only knows its listed aliases. A product it has never heard of isn't linked to a category unless the order says so.
 - Policies relevant only because of the order, and not the question, are not surfaced (see above).
 - The placeholder mapping is in memory, so after a restart replies show placeholders.
-- The refund amount comes from the model (or the regex fallback) and isn't checked against the order total yet.
+- The refund amount comes from the model (or the regex fallback) and is checked against the order total only for refunds within the limit. A manager can approve more.
+- A big refund with no order id can be approved, but nothing is recorded.

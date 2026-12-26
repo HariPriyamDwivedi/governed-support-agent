@@ -61,6 +61,8 @@ A failed check replaces the answer with "I'm not certain about that, so I've rai
 - A customer only ever sees their own orders. An order that belongs to someone else gets exactly the same reply as an order that doesn't exist, so the agent can't be used to find out whether an order id is real.
 - Big refunds pause the graph (LangGraph `interrupt`). Only someone listed as an approver can approve. Over HTTP anyone else is refused and the refund keeps waiting; in the terminal demo they count as a rejection and are recorded with their id. The refund request stores who approved it.
 - `request_refund` checks the approver against the policy itself, so even a buggy caller can't skip approval.
+- Refunds of ₹5,000 or less are recorded for support staff to review, never announced as paid. The same request is recorded once. One order's refunds can't pass what was paid, and those without an approver can't add up past the limit, so splitting a big refund doesn't avoid the manager.
+- Earlier turns can fill in which order "it" means, never an amount of money or a request for a refund: those must be in the customer's current message.
 - Tools are called by graph nodes on clear triggers, never chosen by the model.
 
 ## The audit log
@@ -114,6 +116,6 @@ Traces record each node, model call and tool call with timing, tokens and cost. 
 
 - The hash chain catches edits to the file, not someone who rewrites the whole file and recomputes every hash. In production, ship the lines to append-only storage (for example S3 with Object Lock) or a write-once log service.
 - The Prompt Guard path is wired and falls back to rules on any error, but it hasn't been run against the real Groq API; the tests cover the rules.
-- The refund amount isn't checked against the order total yet.
+- A refund a manager approves isn't checked against the order total, and one with no order id can be approved without being recorded.
 - The service issues its own demo tokens. A real deployment verifies its identity provider's, and needs a way to revoke one early.
 - The service runs as one process, and rate limits reset when it restarts.

@@ -40,6 +40,42 @@ _CONTEXT_LINE = re.compile(r"^\[(?P<source>[^\]]+)\]\s*(?P<text>.+)$")
 DONT_KNOW = "I don't know based on the documents I have."
 
 
+_REFUND_ENQUIRY = re.compile(
+    r"\b(when|where|what|why|how|has|have|did|was|status|not|don't)\b[^,.?!]*\brefund"
+    r"|\brefund[^.?!]*\b(when will|status|processed|credited|yet)\b",
+    re.IGNORECASE,
+)
+
+
+def asks_for_refund(message: str) -> bool:
+    """Asking for money back, not asking how refunds work or where one is."""
+    return any(w in message.lower() for w in _REFUND_WORDS) and not _REFUND_ENQUIRY.search(message)
+
+
+def amounts(text: str) -> set[int]:
+    """Every number that could be an amount: "8,000", "8000", "8k", "8 thousand"."""
+    plain = _PLACEHOLDER.sub(" ", _ORDER_ID.sub(" ", text))
+    found = re.findall(r"(\d[\d,]*)\s*(k\b|thousand\b)?", plain, re.IGNORECASE)
+    return {int(n.replace(",", "")) * (1000 if unit else 1) for n, unit in found}
+
+
+_REFERS_BACK = re.compile(r"\b(it|its|that|this|they|them|those|these|one|there|my order|the order)\b", re.IGNORECASE)
+
+
+def rule_follow_up(message: str, last_question: str, order_id: Optional[str]) -> str:
+    """Fill in what "it" means: the order we were talking about, else the last question."""
+    if _ORDER_ID.search(message) or not _REFERS_BACK.search(message):
+        return message
+    return f"{message} ({order_id or last_question})"
+
+
+def _follow_up(human_text: str) -> str:
+    earlier, message = human_text.split("\n\nNew message: ", 1)
+    orders = re.findall(r"^Order: (\S+)$", earlier, re.MULTILINE)
+    questions = re.findall(r"^Customer: (.+)$", earlier, re.MULTILINE)
+    return rule_follow_up(message, questions[-1] if questions else "", orders[-1] if orders else None)
+
+
 def rule_classify(question: str) -> Intent:
     q = question.lower()
     if any(w in q for w in _REFUND_WORDS):
@@ -60,7 +96,10 @@ def rule_classify(question: str) -> Intent:
             amount = int(match.group(1).replace(",", ""))
 
     order = _ORDER_ID.search(question)
-    return Intent(intent=intent, refund_amount=amount, order_id=order.group(0).upper() if order else None)
+    return Intent(
+        intent=intent, refund_amount=amount, wants_refund_now=asks_for_refund(question),
+        order_id=order.group(0).upper() if order else None,
+    )
 
 
 def _rewrite(question: str) -> str:
@@ -106,6 +145,8 @@ class OfflineChatModel(BaseChatModel):
             text = rule_classify(human).model_dump_json()
         elif "TASK: answer" in everything:
             text = _answer(human)
+        elif "TASK: follow-up" in everything:
+            text = _follow_up(human)
         else:  # rewrite, or anything else: echo with doc words added
             text = _rewrite(human.replace("TASK: rewrite\n", ""))
 
