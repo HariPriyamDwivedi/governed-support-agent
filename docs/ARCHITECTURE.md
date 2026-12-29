@@ -163,5 +163,4 @@ _Also in retrieve:_ the customer's own order becomes one more context passage, l
 - The ontology only knows its listed aliases. A product it has never heard of isn't linked to a category unless the order says so.
 - Policies relevant only because of the order, and not the question, are not surfaced (see above).
 - The placeholder mapping is in memory, so after a restart replies show placeholders.
-- The refund amount comes from the model (or the regex fallback) and is checked against the order total only for refunds within the limit. A manager can approve more.
-- A big refund with no order id can be approved, but nothing is recorded.
+- The refund amount comes from the model (or the regex fallback). It can't pass what was paid for the order, but a wrong amount below that is left for the manager or support staff to notice.

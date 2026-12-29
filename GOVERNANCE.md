@@ -116,6 +116,5 @@ Traces record each node, model call and tool call with timing, tokens and cost. 
 
 - The hash chain catches edits to the file, not someone who rewrites the whole file and recomputes every hash. In production, ship the lines to append-only storage (for example S3 with Object Lock) or a write-once log service.
 - The Prompt Guard path is wired and falls back to rules on any error, but it hasn't been run against the real Groq API; the tests cover the rules.
-- A refund a manager approves isn't checked against the order total, and one with no order id can be approved without being recorded.
 - The service issues its own demo tokens. A real deployment verifies its identity provider's, and needs a way to revoke one early.
 - The service runs as one process, and rate limits reset when it restarts.

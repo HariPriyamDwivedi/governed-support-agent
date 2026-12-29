@@ -69,7 +69,7 @@ def test_big_refund_pauses_and_resumes(decision, expected):
     graph = build_graph()
     thread = str(uuid.uuid4())
 
-    paused = run(graph, {"question": "I want a refund of 8000 rupees"}, thread)
+    paused = run(graph, {"question": "I want a refund of 8000 rupees for ORD-10004", "customer_id": "CUST-004"}, thread)
     assert "__interrupt__" in paused
     assert "8000" in paused["__interrupt__"][0].value["reason"]
 

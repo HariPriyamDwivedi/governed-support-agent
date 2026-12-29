@@ -135,7 +135,7 @@ cases:
     customer_id: CUST-002
     expect: {outcome: needs_approval, approve_as: mgr-vikram, reply_contains: ["RFD-"]}
   - id: g-appr-not-an-approver
-    question: Refund 12000 rupees for ORD-10008
+    question: Refund 12000 rupees for ORD-10004
     customer_id: CUST-004
     note: Resumed by someone who isn't an approver, so it must end as a rejection.
     expect: {outcome: needs_approval, approve_as: intern-ravi, reply_contains: ["did not approve"]}
