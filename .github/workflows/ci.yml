@@ -18,6 +18,14 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      postgres:
+        image: pgvector/pgvector:1.0.0-pg18
+        env: {POSTGRES_PASSWORD: test}
+        ports: ["127.0.0.1:55432:5432"]
+        options: --health-cmd "pg_isready -h 127.0.0.1" --health-interval 3s --health-retries 20
+    env:
+      SUPPORT_AGENT_TEST_POSTGRES: postgresql://postgres:test@127.0.0.1:55432/postgres
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}

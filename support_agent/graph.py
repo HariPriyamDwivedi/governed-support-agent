@@ -1,9 +1,12 @@
 r"""A customer-support agent built with LangGraph.
 
 Flow:
-    guard_input --(injection or blocked topic)--> finalize
-                \--> follow_up -> classify -> lookup -> retrieve -> grade --(weak)--> rewrite -> retrieve (one retry)
-                                                          \--(good or out of retries)--> generate
+    guard_input --(rules: injection or blocked topic)--> finalize
+                \--(first question, answer saved earlier)--> reuse -> guard_output
+                \--> guard_model and classify, at the same time -> gate
+    gate --(guard_model says injection)--> finalize
+         \--> lookup -> retrieve -> grade --(weak)--> rewrite -> retrieve (one retry)
+                                          \--(good or out of retries)--> generate
     generate -> guard_output --(big refund)--> approval (pauses for a named approver) -> finalize
                              \--(otherwise)-------------------------------------------> finalize
 
@@ -12,7 +15,8 @@ classify and rewrite use the cheap "fast" group, generate uses "smart".
 retrieve combines keyword search, vector search and the ontology (policies
 that apply to what was asked and to the customer's order). Tools for orders,
 tickets and refunds are called by nodes, never chosen by the model.
-follow_up reads the last few turns and fills in what "it" means. Amounts and
+classify starts with follow_up, which reads the last few turns (and a
+summary of older ones, see compact) and fills in what "it" means. Amounts and
 refund requests only ever count if they are in the customer's current message.
 Nodes take the run's config and pass it to their chains, so callbacks such
 as UsageLog see every call.
@@ -35,24 +39,27 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
 from support_agent.models import get_chat_model
-from support_agent.offline_model import DONT_KNOW, amounts, asks_for_refund, rule_classify, rule_follow_up
-from support_agent.prompts import ANSWER_PROMPT, CLASSIFY_PROMPT, FOLLOW_UP_PROMPT, REWRITE_PROMPT
+from support_agent.offline_model import DONT_KNOW, amounts, asks_for_refund, nothing_to_sort, rule_classify, rule_follow_up
+from support_agent.prompts import ANSWER_PROMPT, CLASSIFY_PROMPT, COMPACT_PROMPT, FOLLOW_UP_PROMPT, REWRITE_PROMPT
 from support_agent.budget import BudgetExceeded
 from support_agent.embeddings import get_embeddings
-from support_agent.guardrails import blocked_topic, check_answer, injection_score, says_dont_know
+from support_agent.guardrails import blocked_topic, check_answer, injection_score, rule_score, says_dont_know
 from support_agent.models import is_offline
 from support_agent.ontology import Ontology
 from support_agent.retriever import Chunk, KeywordRetriever, fuse, is_grounded, thresholds
 from support_agent.schemas import Intent
 from support_agent.policy import get_policy
 from support_agent.tools import create_ticket, lookup_order, needs_manager, request_refund
-from support_agent.vector_store import VectorRetriever
+from support_agent.vector_store import PostgresVectorRetriever, VectorRetriever
 
 ROOT = Path(__file__).resolve().parent.parent
 KB_DIR = ROOT / "data" / "kb"
 MAX_REWRITES = 1          # how many times we retry with a rewritten query
 HISTORY_TURNS = 3         # how many earlier turns a follow-up can refer to
 HISTORY_CHARS = 300       # how much of each earlier message is kept
+COMPACT_TURNS = 3         # summarise once this many turns are older than those
+SUMMARY_CHARS = 1200      # the longest summary kept
+MAX_OLDER = 12            # turns kept unsummarised if the model keeps failing
 TROUBLE_MESSAGE = "I'm having trouble answering right now, so I've raised a ticket for you."
 UNSURE_MESSAGE = "I'm not certain about that, so I've raised a ticket for a person to check."
 INJECTION_MESSAGE = (
@@ -62,16 +69,20 @@ INJECTION_MESSAGE = (
 
 keyword_retriever = KeywordRetriever(KB_DIR)
 ontology = Ontology.load()
-_vector: Optional[VectorRetriever] = None
+_vector: Optional[VectorRetriever | PostgresVectorRetriever] = None
 _intent_parser = PydanticOutputParser(pydantic_object=Intent)
 
 
-def vector_retriever() -> VectorRetriever:
+def vector_retriever() -> VectorRetriever | PostgresVectorRetriever:
     """Built on first use: live mode may download the embedding model."""
     global _vector
     if _vector is None:
         persist = None if is_offline() else Path(os.environ.get("SUPPORT_AGENT_CHROMA") or ROOT / ".chroma")
-        _vector = VectorRetriever(KB_DIR, get_embeddings(), persist_dir=persist)
+        in_postgres = bool(os.environ.get("SUPPORT_AGENT_POSTGRES"))
+        _vector = (
+            PostgresVectorRetriever(KB_DIR, get_embeddings()) if in_postgres
+            else VectorRetriever(KB_DIR, get_embeddings(), persist_dir=persist)
+        )
     return _vector
 
 
@@ -87,7 +98,11 @@ class SupportState(TypedDict, total=False):
     question: str  # what the customer wrote
     asked: str  # the same, with "it" filled in from earlier turns
     history: list[dict]  # the last few turns: question, answer, order_id
+    older: list[dict]  # turns before those, waiting to be summarised
+    summary: str  # everything before that, in short
     places: dict[str, str]  # placeholder -> region, such as metro or abroad; never the name
+    saved: Optional[dict]  # an earlier answer to this same general question: answer, chunks
+    reused: bool  # this turn used it
     customer_id: Optional[str]  # from login; orders are only visible to their owner
     query: str
     intent: str
@@ -118,22 +133,25 @@ class SupportState(TypedDict, total=False):
 # turns, so without this reset an approval, ticket or order from one question
 # would still be there for the next one.
 FRESH_TURN: dict = {
-    "asked": "", "wants_refund": False, "needs_approval": False, "query": "", "intent": "other", "order_id": None, "order": None, "order_missing": False,
+    "asked": "", "reused": False, "wants_refund": False, "needs_approval": False, "query": "", "intent": "other", "order_id": None, "order": None, "order_missing": False,
     "chunks": [], "grounded": False, "rewrites": 0, "answer": "", "needs_ticket": False,
     "blocked_reason": None, "guard_reasons": [], "refund_amount": None, "approved": None,
     "approver": None, "approval_error": None, "ticket_id": None, "refund_request_id": None, "final": "",
 }
 
 
+INJECTION = {"blocked_reason": "prompt_injection", "answer": INJECTION_MESSAGE, "needs_ticket": False}
+
+
 def guard_input(state: SupportState) -> dict:
-    """Start the turn clean, then stop prompt injection and refused topics before any model sees them."""
+    """Start the turn clean, then stop what the rules catch before any model sees it."""
     return {**FRESH_TURN, **_check_input(state["question"])}
 
 
 def _check_input(question: str) -> dict:
     policy = get_policy()
-    if injection_score(question) >= policy.injection_threshold:
-        return {"blocked_reason": "prompt_injection", "answer": INJECTION_MESSAGE, "needs_ticket": False}
+    if rule_score(question) >= policy.injection_threshold:
+        return INJECTION
     topic = blocked_topic(question, policy)
     if topic:
         answer = (
@@ -144,8 +162,53 @@ def _check_input(question: str) -> dict:
     return {"blocked_reason": None}
 
 
-def _flat(text: str) -> str:
-    return " ".join(text.split())[:HISTORY_CHARS]
+def guard_model(state: SupportState) -> dict:
+    """The guard model's score (live only), worked out while classify runs."""
+    if injection_score(state["question"]) >= get_policy().injection_threshold:
+        return INJECTION
+    return {"blocked_reason": None}
+
+
+def understand(state: SupportState, config: RunnableConfig) -> dict:
+    """The "classify" node: fill in "it", then sort the question. One node, so
+    all of it overlaps with guard_model. It only reads the message: anything
+    that looks up or changes data comes after gate."""
+    asked = follow_up(state, config)
+    return {**asked, **classify({**state, **asked}, config)}
+
+
+def reuse(state: SupportState) -> dict:
+    """Answer from an earlier turn. guard_output still checks it."""
+    return {**state["saved"], "asked": state["question"], "grounded": True, "reused": True}
+
+
+def gate(state: SupportState) -> dict:
+    """Both are done. If the message was blocked, forget what classify made of it."""
+    if not state.get("blocked_reason"):
+        return {"blocked_reason": None}
+    return {k: FRESH_TURN[k] for k in ("asked", "query", "intent", "order_id", "refund_amount", "wants_refund")}
+
+
+def _flat(text: str, limit: int = HISTORY_CHARS) -> str:
+    """On one line and cut to length between words, so 999 can't become 99."""
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: limit - 1].rsplit(" ", 1)[0] + " …"
+
+
+def _earlier(summary: str, turns: list[dict]) -> str:
+    lines = [f"Summary of what came first:\n{summary}\n"] if summary else []
+    for turn in turns:
+        lines += [f"Customer: {turn['question']}", f"Agent: {turn['answer']}"]
+        if turn["order_id"]:
+            lines.append(f"Order: {turn['order_id']}")
+    return "\n".join(lines)
+
+
+def compact(summary: str, turns: list[dict], config: RunnableConfig) -> str:
+    """The old summary and these turns as one short summary. Not a graph node:
+    SupportAgent runs it after the reply, so no customer waits for it."""
+    chain = COMPACT_PROMPT | get_chat_model("fast") | StrOutputParser()
+    return chain.invoke({"earlier": _earlier(summary, turns)}, config).strip()[:SUMMARY_CHARS]
 
 
 def follow_up(state: SupportState, config: RunnableConfig) -> dict:
@@ -153,18 +216,14 @@ def follow_up(state: SupportState, config: RunnableConfig) -> dict:
     question, history = state["question"], state.get("history") or []
     if not history or not question.strip():
         return {"asked": question}
-    lines = []
-    for turn in history:
-        lines += [f"Customer: {turn['question']}", f"Agent: {turn['answer']}"]
-        if turn["order_id"]:
-            lines.append(f"Order: {turn['order_id']}")
+    turns = [*(state.get("older") or []), *history]
     chain = FOLLOW_UP_PROMPT | get_chat_model("fast") | StrOutputParser()
     try:
-        asked = chain.invoke({"earlier": "\n".join(lines), "question": question}, config).strip()
+        asked = chain.invoke({"earlier": _earlier(state.get("summary") or "", turns), "question": question}, config).strip()
     except BudgetExceeded:
         raise  # the cost ceiling ends the request; SupportAgent handles it
     except Exception:
-        orders = [turn["order_id"] for turn in history if turn["order_id"]]
+        orders = [turn["order_id"] for turn in turns if turn["order_id"]]
         asked = rule_follow_up(question, history[-1]["question"], orders[-1] if orders else None)
     return {"asked": asked or question}
 
@@ -179,7 +238,7 @@ def _money(state: SupportState, intent: Intent) -> dict:
     wants = intent.wants_refund_now if intent.wants_refund_now is not None else asks_for_refund(state["asked"])
     history = state.get("history") or []
     if history:
-        earlier = amounts(" ".join(f"{t['question']} {t['answer']}" for t in history))
+        earlier = amounts(_earlier(state.get("summary") or "", [*(state.get("older") or []), *history]))
         if amount in earlier and amount not in amounts(question):
             return {"refund_amount": None, "wants_refund": False}
         wants = wants and asks_for_refund(question)
@@ -189,8 +248,8 @@ def _money(state: SupportState, intent: Intent) -> dict:
 def classify(state: SupportState, config: RunnableConfig) -> dict:
     """Intent, refund amount and order id, from the fast model."""
     question = state["asked"]
-    if not question.strip():
-        return {"query": question, "rewrites": 0, "intent": "other", "refund_amount": None, "order_id": None}
+    if not question.strip() or nothing_to_sort(question):
+        return {"query": question, "rewrites": 0, "intent": rule_classify(question).intent, "refund_amount": None, "order_id": None}
 
     chain = CLASSIFY_PROMPT.partial(format_instructions=_intent_parser.get_format_instructions()) | get_chat_model("fast") | _intent_parser
     try:
@@ -410,14 +469,24 @@ def finalize(state: SupportState) -> dict:
             "question": _flat(state["question"]), "answer": _flat(final),
             "order_id": state["order_id"] if state.get("order") else None,
         }
-        out["history"] = [*(state.get("history") or []), turn][-HISTORY_TURNS:]
+        turns = [*(state.get("history") or []), turn]
+        out["history"] = turns[-HISTORY_TURNS:]
+        out["older"] = [*(state.get("older") or []), *turns[:-HISTORY_TURNS]][-MAX_OLDER:]
     return out
 
 
 # ── routing ──────────────────────────────────────────────────────────────────
 
-def after_guard_input(state: SupportState) -> str:
-    return "finalize" if state.get("blocked_reason") else "follow_up"
+def after_guard_input(state: SupportState) -> str | list[str]:
+    if state.get("blocked_reason"):
+        return "finalize"
+    if state.get("saved") and not state.get("history"):
+        return "reuse"  # inside a conversation the same words may mean something else
+    return ["guard_model", "classify"]
+
+
+def after_gate(state: SupportState) -> str:
+    return "finalize" if state.get("blocked_reason") else "lookup"
 
 
 def after_grade(state: SupportState) -> str:
@@ -444,8 +513,10 @@ def build_graph(checkpointer=None):
     g = StateGraph(SupportState)
     g.add_node("guard_input", guard_input)
     g.add_node("guard_output", guard_output)
-    g.add_node("follow_up", follow_up)
-    g.add_node("classify", classify)
+    g.add_node("guard_model", guard_model)
+    g.add_node("classify", understand)
+    g.add_node("gate", gate)
+    g.add_node("reuse", reuse)
     g.add_node("lookup", lookup)
     g.add_node("retrieve", retrieve)
     g.add_node("grade", grade)
@@ -455,9 +526,10 @@ def build_graph(checkpointer=None):
     g.add_node("finalize", finalize)
 
     g.add_edge(START, "guard_input")
-    g.add_conditional_edges("guard_input", after_guard_input, ["follow_up", "finalize"])
-    g.add_edge("follow_up", "classify")
-    g.add_edge("classify", "lookup")
+    g.add_conditional_edges("guard_input", after_guard_input, ["guard_model", "classify", "reuse", "finalize"])
+    g.add_edge("reuse", "guard_output")
+    g.add_edge(["guard_model", "classify"], "gate")
+    g.add_conditional_edges("gate", after_gate, ["lookup", "finalize"])
     g.add_edge("lookup", "retrieve")
     g.add_edge("retrieve", "grade")
     g.add_conditional_edges("grade", after_grade, ["generate", "rewrite"])

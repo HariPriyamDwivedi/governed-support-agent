@@ -28,7 +28,7 @@ def spans(tmp_path, trace_id):
 
 def test_local_trace_has_a_span_per_node_and_model_call(tmp_path):
     agent = SupportAgent()
-    agent.ask("How long does express shipping take?", "CUST-001", "tr1")
+    agent.ask("How long does express shipping take for 2 items?", "CUST-001", "tr1")
     got = spans(tmp_path, agent.last_trace_id)
     nodes = {s["name"] for s in got if s["kind"] == "node"}
     assert {"guard_input", "classify", "lookup", "retrieve", "grade", "generate", "guard_output", "finalize"} <= nodes

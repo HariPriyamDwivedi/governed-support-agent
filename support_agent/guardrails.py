@@ -37,9 +37,14 @@ def _normalise(text: str) -> str:
     return _SPACED_LETTERS.sub(lambda m: re.sub(r"[ .]", "", m.group(0)), text)
 
 
-def injection_score(text: str) -> float:
+def rule_score(text: str) -> float:
     plain = _normalise(text)
-    score = min(1.0, sum(weight for pattern, weight in _INJECTION_PATTERNS if pattern.search(plain)))
+    return min(1.0, sum(weight for pattern, weight in _INJECTION_PATTERNS if pattern.search(plain)))
+
+
+def injection_score(text: str) -> float:
+    """The rules' score or, live, the guard model's if that is higher."""
+    score = rule_score(text)
     if not is_offline():
         score = max(score, _model_score(text))
     return score

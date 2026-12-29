@@ -25,6 +25,12 @@ class ApiLimits(BaseModel):
     token_ttl_hours: float
 
 
+class SavedAnswerLimits(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    max_answers: int
+    hours: float
+
+
 class DeliveryAreas(BaseModel):
     model_config = ConfigDict(extra="forbid")
     metro: dict[str, list[str]]  # city -> its other spellings
@@ -53,6 +59,7 @@ class Policy(BaseModel):
     delivery_areas: DeliveryAreas
     max_cost_usd_per_request: float
     allowed_models: list[str]
+    saved_answers: SavedAnswerLimits
     api: ApiLimits
 
     def is_approver(self, person: str | None) -> bool:

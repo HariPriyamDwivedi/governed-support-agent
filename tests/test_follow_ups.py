@@ -69,7 +69,7 @@ def test_a_new_order_id_wins_over_the_old_one(agent):
 
 
 def test_the_first_question_costs_no_extra_model_call(agent):
-    agent.ask("How long does express shipping take?", "CUST-001", "f4")
+    agent.ask("How long does express shipping take for 2 items?", "CUST-001", "f4")
     assert groups(agent) == ["fast", "smart"]
     agent.ask("And is it free?", "CUST-001", "f4")
     assert groups(agent)[:2] == ["fast", "fast"]

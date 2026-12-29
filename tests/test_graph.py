@@ -100,7 +100,7 @@ def use_models(monkeypatch, fast, smart):
 def test_usage_log_records_groups_per_node():
     log = UsageLog()
     build_graph().invoke(
-        {"question": "I can't log in"},
+        {"question": "I can't log in, I tried 3 times"},
         {"configurable": {"thread_id": "u1"}, "callbacks": [log]},
     )
     groups = [r["group"] for r in log.records]

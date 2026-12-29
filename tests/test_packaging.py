@@ -45,6 +45,14 @@ def test_compose_works_without_env_file():
     assert api["ports"] == ["127.0.0.1:8000:8000"]  # not open to the network by default
 
 
+def test_the_database_is_reachable_only_from_the_api():
+    compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text())
+    assert compose["networks"]["storage"] == {"internal": True}
+    assert set(compose["services"]) == {"api", "postgres"}
+    postgres = compose["services"]["postgres"]
+    assert "ports" not in postgres and postgres["networks"] == ["storage"]
+
+
 def test_ci_runs_tests_evals_security_and_docker_smoke():
     ci = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text())
     assert ci["permissions"] == {"contents": "read"}
