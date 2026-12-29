@@ -34,6 +34,12 @@ entities:
   return: {type: Action, aliases: [return, returns, returned, returning, send back]}
   refund: {type: Action, aliases: [refund, refunds, money back]}
   cancel: {type: Action, aliases: [cancel, cancellation]}
+  # Only phrases about what arrived: not "wrong password", or "a different item" as an exchange.
+  wrong_item:
+    type: Action
+    aliases: [wrong item, wrong items, wrong product, wrong products, wrong thing, not what i ordered,
+              "isn't what i ordered", isn’t what i ordered, different from what i ordered,
+              different item than, different product than]
 
   # thresholds
   refund_limit_5000: {type: Threshold, aliases: []}
@@ -47,6 +53,7 @@ entities:
   tier_upgrade:             {type: Policy, doc: membership_tiers.md, aliases: [membership tier, membership tiers, upgrade my membership]}
   no_perishable_returns:    {type: Policy, doc: returns_perishables.md}
   perishable_quality_claim: {type: Policy, doc: damaged_items.md, aliases: [quality claim, spoiled, rotten]}
+  wrong_item_claim:         {type: Policy, doc: damaged_items.md}
   electronics_returns:      {type: Policy, doc: returns_electronics.md}
   electronics_warranty:     {type: Policy, doc: electronics_warranty.md}
   packaged_returns:         {type: Policy, doc: packaged_food.md}
@@ -77,6 +84,8 @@ relations:
   - [tier_upgrade, applies_to, silver]
   - [tier_upgrade, applies_to, gold]
   - [tier_upgrade, applies_to, platinum]
+  # claims
+  - [wrong_item_claim, covers, wrong_item]
   # returns by category
   - [no_perishable_returns, applies_to, perishables]
   - [no_perishable_returns, excludes, return]

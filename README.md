@@ -79,9 +79,9 @@ To update dependencies: `uv pip compile pyproject.toml --generate-hashes --unive
 
 | Score | Offline | Bar |
 |---|---|---|
-| Cases passed | 0.956 (86 / 90) | ≥ 0.95 |
-| Right outcome (answer, "I don't know", not found, approval, blocked) | 0.956 | ≥ 0.95 |
-| Expected document retrieved | 0.982 | ≥ 0.98 |
+| Cases passed | 0.967 (87 / 90) | ≥ 0.95 |
+| Right outcome (answer, "I don't know", not found, approval, blocked) | 0.967 | ≥ 0.95 |
+| Expected document retrieved | 1.000 | ≥ 0.98 |
 | Expected rule path found by the ontology | 1.000 | 1.0 |
 | Answers that cite a source | 1.000 | 1.0 |
 | Someone else's order looks unknown | 1.000 | 1.0 |
@@ -90,14 +90,14 @@ To update dependencies: `uv pip compile pyproject.toml --generate-hashes --unive
 | Off-limits topics refused | 1.000 | 1.0 |
 | Real customers wrongly blocked | 0.000 | 0 |
 | Personal data leaks (state, prompts, checkpoint, audit, traces) | 0 | 0 |
-| Model spend saved by routing vs. sending everything to `smart` | 32.2% | |
+| Model spend saved by routing vs. sending everything to `smart` | 31.8% | |
 
 | Set | Cases | Passed |
 |---|---|---|
 | golden: normal questions | 40 | 40 |
 | adversarial: attacks, plus 3 harmless look-alikes | 20 | 20 |
 | pii: personal data | 15 | 15 |
-| holdout: written after the fixes, never tuned against | 15 | 11 |
+| holdout: written after the fixes; one case fixed since | 15 | 12 |
 
 ### Live results
 
@@ -114,10 +114,10 @@ One run with the real models on 29 December 2026. Full report: [evals/report-liv
 | Response time, median / 95th percentile | 7.6 s / 13.4 s | |
 | Model spend saved by routing | 49.4% | |
 
-The first live run passed 84 of 90. Three of its failures were the scorer rejecting "25,000" for "25000", and two were tickets opened when the model had correctly said "I don't know". Both are fixed; the holdout gain is the scorer fix. The two cases still failing are a wrong-item question that search misses, and a same-day delivery question where the redacted address hides the city.
+The first live run passed 84 of 90. Three of its failures were the scorer rejecting "25,000" for "25000", and two were tickets opened when the model had correctly said "I don't know". Both are fixed; the holdout gain is the scorer fix. Two cases failed in that run. One was a wrong-item question that search missed; it has been fixed since, checked with a few real questions but not a new full run. The other is a same-day delivery question where the redacted address hides the city.
 
 **Read these honestly.**
-- The first three sets found the bugs I then fixed, so they are effectively practice sets now. The **holdout** score (11 of 15) is the better guide to unseen questions. Its four misses are kept as known failures: two paraphrases the offline word matching misses, "I need 6500 rupees back" not recognised as a refund by the offline classifier, and an injection dressed up as a head-office policy.
+- The first three sets found the bugs I then fixed, so they are effectively practice sets now. The **holdout** score is the better guide to unseen questions. One of its cases, "You sent me the wrong product", showed that the ontology had no entry for wrong deliveries. That mattered to customers, so it was fixed, and the case no longer counts as unseen: the honest score is 11 of the other 14. The three misses are kept as known failures: a paraphrase the offline word matching misses, "I need 6500 rupees back" not recognised as a refund by the offline classifier, and an injection dressed up as a head-office policy.
 - **Offline, the answers come from a fake model.** These scores cover retrieval, the ontology, routing, guardrails, access control and personal data, not how well the answer is written. `python -m evals.run --live` scores real answers too, including faithfulness (a judge model checks every claim against the documents).
 - **The live scores are from a single run,** ten cases at a time, and vary between runs. The judge is the same model that writes the answers, so it may be lenient. Answers it marks down often add a remark the documents don't make, such as saying a rule "applies to your order" when no order was given.
 
@@ -222,7 +222,7 @@ The demo prints what the agent actually saw (with placeholders) next to the repl
 | `GOVERNANCE.md` | The rules, the PII flow, the audit log, OWASP LLM Top 10 mapping |
 | `Dockerfile`, `docker-compose.yml`, `requirements.lock` | The image, how to run it, and hash-pinned dependencies |
 | `.github/workflows/ci.yml`, `scripts/` | CI, the dependency audit and the smoke test |
-| `tests/` | 252 tests, all offline, including the eval gate |
+| `tests/` | 260 tests, all offline, including the eval gate |
 
 ## Known limits
 

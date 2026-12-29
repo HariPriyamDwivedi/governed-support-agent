@@ -127,7 +127,7 @@ _Also in retrieve:_ the customer's own order becomes one more context passage, l
 
 **Offline evals gate every change; live evals measure quality.** Offline, the fake model makes runs free and identical, so the suite can live in the tests. It can't judge writing, so offline checks whether the fact the answer needs was in the context. `--live` checks the real answer and adds the judge.
 
-**A held-out set.** The golden, adversarial and PII sets found the bugs that were then fixed, so their 100% says little on its own. The held-out set was written after the fixes and is never tuned against. Its 11 of 15 offline (14 of 15 live) is the honest number, and its failures stay listed.
+**A held-out set.** The golden, adversarial and PII sets found the bugs that were then fixed, so their 100% says little on its own. The held-out set was written after the fixes and isn't tuned against, with one exception: `h-wrong-item` exposed a missing ontology topic (wrong deliveries) that customers would hit, so it was fixed and no longer counts as unseen. On the other 14, 11 pass offline and 14 passed in the live run. Those are the honest numbers, and the failures stay listed.
 
 **Judge bias.** The judge is the same model that wrote the answer (`smart`), which tends to approve its own style. Fine for a trend line; for a number a client relies on, use a different model family as judge and spot-check by hand.
 

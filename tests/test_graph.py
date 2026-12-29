@@ -275,3 +275,8 @@ def test_partly_unknown_answer_with_a_source_is_kept(monkeypatch):
     use_models(monkeypatch, fast=OfflineChatModel(group="fast"), smart=FakeListChatModel(responses=[said]))
     result = run(build_graph(), {"question": "How long does express shipping take?"}, "partly-unknown")
     assert result["final"] == said
+
+
+def test_wrong_delivery_is_told_how_to_claim():
+    result = run(build_graph(), {"question": "My parcel came with the wrong thing inside"}, "wrong-thing")
+    assert "48 hours" in result["final"] and "damaged_items.md" in result["final"]
