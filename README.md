@@ -217,7 +217,6 @@ The demo prints what the agent actually saw (with placeholders) next to the repl
 - Offline matching is word-based, so paraphrases ("pay in cash when the parcel comes") can miss; the live embedding model is meant to catch those.
 - spaCy's small model misses some names, for example a first name on its own.
 - The Prompt Guard path hasn't been run against the real Groq API; it falls back to the rules on any error.
-- A refund a manager approves isn't checked against the order total. Smaller ones are. A big refund with no order id can be approved, but nothing is recorded.
 - The live vector threshold (`vector_min_live` in `config/retrieval.yaml`) is still a starting guess; tune it with `--live` evals.
 - The ontology only knows the words listed as aliases; a product it has never heard of won't be linked to a category unless the order says so.
 - The live Groq path is tested through LiteLLM's mock responses, not against the real API.

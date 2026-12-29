@@ -14,7 +14,7 @@
   "pii_leaks": 0,
   "errors": 0,
   "cost_usd_per_case": 0.0,
-  "latency_ms_p50": 27.5,
-  "latency_ms_p95": 40.1,
+  "latency_ms_p50": 22.1,
+  "latency_ms_p95": 35.6,
   "routing_saving": 0.217
 }

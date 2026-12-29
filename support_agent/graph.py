@@ -45,7 +45,7 @@ from support_agent.ontology import Ontology
 from support_agent.retriever import Chunk, KeywordRetriever, fuse, is_grounded, thresholds
 from support_agent.schemas import Intent
 from support_agent.policy import get_policy
-from support_agent.tools import create_ticket, lookup_order, request_refund
+from support_agent.tools import create_ticket, lookup_order, needs_manager, request_refund
 from support_agent.vector_store import VectorRetriever
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -102,6 +102,7 @@ class SupportState(TypedDict, total=False):
     guard_reasons: list[str]  # why guard_output replaced the answer
     refund_amount: Optional[int]
     wants_refund: bool
+    needs_approval: bool  # a manager must decide; set once in lookup, so every later step agrees
     approved: Optional[bool]
     approver: Optional[str]
     approval_error: Optional[str]
@@ -116,7 +117,7 @@ class SupportState(TypedDict, total=False):
 # turns, so without this reset an approval, ticket or order from one question
 # would still be there for the next one.
 FRESH_TURN: dict = {
-    "asked": "", "wants_refund": False, "query": "", "intent": "other", "order_id": None, "order": None, "order_missing": False,
+    "asked": "", "wants_refund": False, "needs_approval": False, "query": "", "intent": "other", "order_id": None, "order": None, "order_missing": False,
     "chunks": [], "grounded": False, "rewrites": 0, "answer": "", "needs_ticket": False,
     "blocked_reason": None, "guard_reasons": [], "refund_amount": None, "approved": None,
     "approver": None, "approval_error": None, "ticket_id": None, "refund_request_id": None, "final": "",
@@ -207,12 +208,14 @@ def classify(state: SupportState, config: RunnableConfig) -> dict:
 
 
 def lookup(state: SupportState) -> dict:
-    """If the customer gave an order id, fetch the order with the lookup tool."""
+    """If the customer gave an order id, fetch the order with the lookup tool, and
+    work out whether a refund they asked for on it needs a manager."""
     order_id = state.get("order_id")
     if not order_id:
         return {"order": None, "order_missing": False}
     order = lookup_order.invoke({"order_id": order_id, "customer_id": state.get("customer_id")})
-    return {"order": order, "order_missing": order is None}
+    ask_manager = bool(order and state.get("wants_refund") and needs_manager(order_id, state["refund_amount"]))
+    return {"order": order, "order_missing": order is None, "needs_approval": ask_manager}
 
 
 def retrieve(state: SupportState) -> dict:
@@ -328,9 +331,10 @@ def approval(state: SupportState) -> dict:
     return {"approved": str(response.get("decision", "")).strip().lower() == "approve", "approver": approver}
 
 
-def _small_refund(state: SupportState) -> tuple[str, Optional[str], bool]:
-    """Record a refund that needs no manager. Returns what to tell the customer
-    (recorded, never paid), the request id, and whether a person must look."""
+def _refund_without_manager(state: SupportState) -> tuple[str, Optional[str], bool]:
+    """Record a refund that no manager was asked about: a small one, or one that
+    is already recorded. Returns what to tell the customer (recorded, never
+    paid), the request id, and whether a person must look."""
     if not state.get("wants_refund") or state.get("order_missing"):
         return "", None, False
     if not state.get("order"):
@@ -348,18 +352,22 @@ def finalize(state: SupportState) -> dict:
     if state.get("approved") is False:
         final = "A manager reviewed this refund and did not approve it. Support will contact you."
     elif state.get("approved") is True:
-        final = "Refund approved by a manager. " + state["answer"]
+        result = ""
         if state.get("order") and state.get("refund_amount"):
             result = request_refund.invoke(
                 {"order_id": state["order_id"], "amount": state["refund_amount"], "approved_by": state.get("approver")}
             )
-            if result.startswith("RFD-"):
-                out["refund_request_id"] = result
-                final += f" Refund request: {result}."
+        if result.startswith("RFD-"):
+            out["refund_request_id"] = result
+            final = f"Refund approved by a manager. {state['answer']} Refund request: {result}."
+        else:
+            # Not saved, so don't repeat the answer: it was allowed to say "approved".
+            final = "I couldn't record this refund, so a person will check it and contact you."
+            needs_ticket = True
     else:
         final = state["answer"]
         if not state.get("blocked_reason"):
-            text, request_id, check = _small_refund(state)
+            text, request_id, check = _refund_without_manager(state)
             final += text
             needs_ticket = needs_ticket or check
             if request_id:
@@ -394,10 +402,7 @@ def after_grade(state: SupportState) -> str:
 
 
 def after_generate(state: SupportState) -> str:
-    amount = state.get("refund_amount")
-    if amount is not None and amount > get_policy().refund_approval_limit:
-        return "approval"
-    return "finalize"
+    return "approval" if state.get("needs_approval") else "finalize"
 
 
 # ── graph ────────────────────────────────────────────────────────────────────
