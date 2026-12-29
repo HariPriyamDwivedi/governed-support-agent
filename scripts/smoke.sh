@@ -2,7 +2,7 @@
 # Talks to a running `docker compose` service: health, a question, a refund
 # approval, and the refusals that matter.
 set -euo pipefail
-url=http://127.0.0.1:8000
+url=http://127.0.0.1:${PORT:-8000}
 
 token() { docker compose exec -T api python -m support_agent.auth issue "$@"; }
 call() { curl -sS --fail-with-body -H 'Content-Type: application/json' "$@"; }
