@@ -99,7 +99,7 @@ It prints `OK` or the first line where the chain breaks.
 | LLM06 Excessive agency | Three narrow tools; the graph decides when they run; refund limit and approver checked inside the tool | — |
 | LLM07 System prompt leakage | Injection rules catch "show your system prompt"; prompts hold no secrets or keys | A clever paraphrase could still get the model to describe its instructions |
 | LLM08 Vector and embedding weaknesses | One Chroma collection per version of the knowledge base; only our documents are indexed | — |
-| LLM09 Misinformation | Answers must cite a given source; weak retrieval means "I don't know"; rule paths explain each answer; 90 eval cases score retrieval, rule paths and "I don't know" on every test run; `--live` adds a faithfulness judge | The citation check is still "names a source"; faithfulness is only measured live (0.855 in one run), by the same model that writes the answers |
+| LLM09 Misinformation | Answers must cite a given source; weak retrieval means "I don't know"; rule paths explain each answer; 90 eval cases score retrieval, rule paths and "I don't know" on every test run; `--live` adds a faithfulness judge | The citation check is still "names a source"; faithfulness is only measured live (0.825 in one run), by the same model that writes the answers |
 | LLM10 Unbounded consumption | Per-request cost ceiling; a request limit per customer; a question length limit; one rewrite at most; timeouts and one retry per model call | The rate limit is per process and there's no daily spending cap |
 
 ## Traces

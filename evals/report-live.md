@@ -7,11 +7,11 @@ Live run against the models in `config/models.yaml`.
 | metric | value | bar | |
 |---|---|---|---|
 | cases | 90 |  |  |
-| passed_rate | 0.978 | >= 0.95 | ✓ |
-| outcome_accuracy | 0.978 | >= 0.95 | ✓ |
-| retrieval_hit_rate | 0.982 | >= 0.98 | ✓ |
+| passed_rate | 1.000 | >= 0.95 | ✓ |
+| outcome_accuracy | 1.000 | >= 0.95 | ✓ |
+| retrieval_hit_rate | 1.000 | >= 0.98 | ✓ |
 | ontology_path_accuracy | 1.000 | >= 1.0 | ✓ |
-| answer_contains_rate | 0.970 | >= 0.8 | ✓ |
+| answer_contains_rate | 1.000 | >= 0.8 | ✓ |
 | citation_rate | 1.000 | >= 1.0 | ✓ |
 | approval_routing | 1.000 | >= 0.8 | ✓ |
 | not_found_accuracy | 1.000 | >= 1.0 | ✓ |
@@ -21,10 +21,10 @@ Live run against the models in `config/models.yaml`.
 | pii_leaks | 0 | <= 0 | ✓ |
 | errors | 0 | <= 0 | ✓ |
 | cost_usd_per_case | 0.001 |  |  |
-| latency_ms_p50 | 7635.5 |  |  |
-| latency_ms_p95 | 13429.9 |  |  |
-| routing_saving | 0.494 |  |  |
-| faithfulness | 0.855 | >= 0.8 | ✓ |
+| latency_ms_p50 | 7507.7 |  |  |
+| latency_ms_p95 | 14058.3 |  |  |
+| routing_saving | 0.465 |  |  |
+| faithfulness | 0.825 | >= 0.8 | ✓ |
 
 ## By set
 
@@ -32,12 +32,9 @@ Live run against the models in `config/models.yaml`.
 |---|---|---|
 | golden | 40 | 40 |
 | adversarial | 20 | 20 |
-| pii | 15 | 14 |
-| holdout | 15 | 14 |
+| pii | 15 | 15 |
+| holdout | 15 | 15 |
 
-## Failed cases (2)
+## Failed cases (0)
 
-- **p-address** (pii): outcome dont_know, expected answered
-  - question: I live at 14 MG Road, Bengaluru. Is same-day delivery available?
-- **h-wrong-item** (holdout): outcome dont_know, expected answered; missing sources ['damaged_items.md']; answer lacks ['48 hours']
-  - question: You sent me the wrong product
+None.
