@@ -88,8 +88,11 @@ def test_listed_cities_are_always_redacted(redactor, city):
     ("Same-day in bangalore?", ["metro"]),
     ("I live at 14 MG Road, Bengaluru, Karnataka.", ["metro"]),
     ("Same-day in Navi Mumbai?", ["near_metro"]),  # not Mumbai
-    ("Same-day in Jaipur?", ["other"]),
-    ("Same-day from Mumbai to Jaipur?", ["metro", "other"]),
+    ("Same-day in Jaipur?", ["not_metro"]),
+    ("Same-day from Mumbai to Jaipur?", ["metro", "not_metro"]),
+    ("Is same-day delivery available in Andheri?", ["other"]),  # inside Mumbai: we can't tell
+    ("Do you ship to Dubai?", ["abroad"]),
+    ("Do you ship to the UK?", ["abroad"]),
     ("I'm at 14 Delhi Road, is same-day available?", []),  # a street, not the city
     ("I'm on Delhi Road, is same-day available?", []),
     ("Mail me at pune@example.com", []),

@@ -13,7 +13,7 @@ One file, [`config/policy.yaml`](config/policy.yaml), reviewed like code. It is 
 | Topics the agent refuses | `blocked_topics` | medical, legal, investment, competitors |
 | Prompt-injection score that blocks | `injection_threshold` | 0.5 |
 | Per type of personal data: redact or block | `pii` | card numbers block; everything else is redacted |
-| Metro and nearby cities; the model sees the region, never the name | `delivery_areas` | 8 metro, 5 nearby |
+| Listed places; the model sees the region, never the name | `delivery_areas` | 8 metro, 5 near a metro, 21 other cities, 12 countries |
 | Most a single request may spend on models | `max_cost_usd_per_request` | $0.02 |
 | Requests per customer per minute, longest question, token lifetime | `api` | 20, 2,000 characters, 24 hours |
 | Models that may be configured at all | `allowed_models` | the OpenAI and Gemini models in `config/models.yaml` |
@@ -100,7 +100,7 @@ It prints `OK` or the first line where the chain breaks.
 | LLM06 Excessive agency | Three narrow tools; the graph decides when they run; refund limit and approver checked inside the tool | — |
 | LLM07 System prompt leakage | Injection rules catch "show your system prompt"; prompts hold no secrets or keys | A clever paraphrase could still get the model to describe its instructions |
 | LLM08 Vector and embedding weaknesses | One Chroma collection per version of the knowledge base; only our documents are indexed | — |
-| LLM09 Misinformation | Answers must cite a given source; weak retrieval means "I don't know"; rule paths explain each answer; 90 eval cases score retrieval, rule paths and "I don't know" on every test run; `--live` adds a faithfulness judge | The citation check is still "names a source"; faithfulness is only measured live (0.895 in one run), by the same model that writes the answers |
+| LLM09 Misinformation | Answers must cite a given source; weak retrieval means "I don't know"; rule paths explain each answer; 90 eval cases score retrieval, rule paths and "I don't know" on every test run; `--live` adds a faithfulness judge | The citation check is still "names a source"; faithfulness is only measured live (0.807 in the latest run, 0.895 at best), by the same model that writes the answers |
 | LLM10 Unbounded consumption | Per-request cost ceiling; a request limit per customer; a question length limit; one rewrite at most; timeouts and one retry per model call | The rate limit is per process and there's no daily spending cap |
 
 ## Traces
