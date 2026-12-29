@@ -61,6 +61,11 @@ class Store:
         order = json.loads(row[0]) if row else None
         return order if order and order.get("customer_id") == customer_id else None
 
+    def orders_of(self, customer_id: str) -> list[dict]:
+        with self._connect() as db:
+            orders = [json.loads(row[0]) for row in db.execute("SELECT data FROM orders")]
+        return sorted((o for o in orders if o["customer_id"] == customer_id), key=lambda o: o["placed_on"], reverse=True)
+
     def order_exists(self, order_id: str) -> bool:
         with self._connect() as db:
             return db.execute("SELECT 1 FROM orders WHERE order_id = ?", (order_id.upper(),)).fetchone() is not None

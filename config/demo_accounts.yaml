@@ -1,0 +1,8 @@
+# People to sign in as when trying the web app. Not real accounts: the passwords
+# are public, and only work where SUPPORT_AGENT_DEMO_LOGIN=1 (docker compose
+# sets it, on this machine only). A real shop uses its own login instead.
+# id is a customer in data/orders.json or an approver in policy.yaml.
+- {username: meera, password: demo-meera, name: Meera Iyer, role: customer, id: CUST-003, about: Vegetables and milk arrived}
+- {username: kabir, password: demo-kabir, name: Kabir Shah, role: customer, id: CUST-004, about: Bought a TV and a bedsheet set}
+- {username: tara, password: demo-tara, name: Tara Bose, role: customer, id: CUST-002, about: Bought headphones and a laptop}
+- {username: asha, password: demo-asha, name: Asha Nair, role: approver, id: mgr-asha, about: Decides refunds and answers tickets}

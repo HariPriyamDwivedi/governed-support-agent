@@ -29,7 +29,7 @@ def is_general(state: dict) -> bool:
     """May this finished turn be reused for anyone? Only if it is a first
     question that names nobody, no place and no order, asks for no refund, and
     got an answer that passed every check."""
-    personal = ("order_id", "order", "order_missing", "refund_amount", "wants_refund", "refund_request_id", "places")
+    personal = ("order_id", "order", "order_missing", "refund_amount", "wants_refund", "refund_request_id", "places", "attachments")
     trouble = ("blocked_reason", "guard_reasons", "needs_ticket", "ticket_id", "needs_approval")
     return bool(
         state.get("grounded")

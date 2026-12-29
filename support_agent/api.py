@@ -9,6 +9,8 @@
     POST /approvals/{thread_id}   approve or reject it      (approver token)
     GET  /health
 
+portal.py adds what the web app needs: sign-in, orders, files and cases.
+
 Who the caller is comes from the signed token, never from the message. Run
 one worker: placeholders and rate limits live in this process's memory.
 """
@@ -28,7 +30,8 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
 
-from support_agent import postgres, sessions
+from support_agent import portal, postgres, sessions
+from support_agent.desk import Desk
 from support_agent.agent import NotWaiting, Reply, SupportAgent
 from support_agent.auth import Identity, InvalidToken, load_secret, verify
 from support_agent.graph import vector_retriever
@@ -51,6 +54,7 @@ class ChatRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     question: str = Field(min_length=1, max_length=MAX_QUESTION)
     thread_id: Optional[str] = Field(default=None, max_length=64)
+    files: list[str] = Field(default=[], max_length=get_policy().uploads.max_files)  # ids from POST /files
 
 
 class ChatResponse(BaseModel):
@@ -101,6 +105,7 @@ def create_app(agent: Optional[SupportAgent] = None, secret: Optional[str] = Non
         load_dotenv()
         agent = _default_agent()
     secret = secret or load_secret()
+    desk = Desk()
     limiter = RateLimiter(get_policy().api.rate_limit_per_minute)
     policy_version = hashlib.sha256(POLICY_PATH.read_bytes()).hexdigest()[:12]
 
@@ -151,6 +156,13 @@ def create_app(agent: Optional[SupportAgent] = None, secret: Optional[str] = Non
         if sessions.open_threads().thread_owner(thread_id) != customer_id:
             raise HTTPException(404, "no such conversation")
 
+    def answer(body: ChatRequest, customer_id: str, thread_id: str, trace_id: str, callbacks: list) -> ChatResponse:
+        """Ask the agent, then keep the turn for the web app."""
+        files = portal.unsent_files(desk, body.files, customer_id)
+        reply = agent.ask(body.question, customer_id, thread_id, callbacks, trace_id, files)
+        portal.keep_turn(desk, agent, thread_id, customer_id, reply, body.files)
+        return respond(thread_id, reply)
+
     def respond(thread_id: str, reply: Reply) -> ChatResponse:
         return ChatResponse(
             thread_id=thread_id, reply=without_sources(reply.text), status=reply.status, ticket_id=reply.ticket_id,
@@ -197,7 +209,7 @@ def create_app(agent: Optional[SupportAgent] = None, secret: Optional[str] = Non
 
         def run(trace_id: str) -> ChatResponse:
             thread_id = open_thread(body, customer_id)
-            return respond(thread_id, agent.ask(body.question, customer_id, thread_id, trace_id=trace_id))
+            return answer(body, customer_id, thread_id, trace_id, [])
 
         return guarded(run)
 
@@ -206,18 +218,25 @@ def create_app(agent: Optional[SupportAgent] = None, secret: Optional[str] = Non
         """Server-sent events: "progress" while it works, then one "reply" (the
         same as /chat) or one "error"."""
         admit(customer_id)
-        thread_id = guarded(lambda _: open_thread(body, customer_id))  # refuse before the stream starts
+
+        def check(_: str) -> str:  # refuse before the stream starts
+            portal.unsent_files(desk, body.files, customer_id)
+            return open_thread(body, customer_id)
+
+        thread_id = guarded(check)
         events: queue.Queue = queue.Queue()
 
         def work() -> None:
             def run(trace_id: str) -> ChatResponse:
                 tell = Progress(lambda message: events.put(("progress", {"message": message})))
-                return respond(thread_id, agent.ask(body.question, customer_id, thread_id, [tell], trace_id=trace_id))
+                return answer(body, customer_id, thread_id, trace_id, [tell])
 
             try:
                 events.put(("reply", guarded(run).model_dump()))
             except InternalError as err:
                 events.put(("error", {"error": "internal error", "trace_id": err.trace_id}))
+            except HTTPException:  # the same file sent twice at once
+                events.put(("error", {"error": "no such file"}))
 
         def send() -> Iterator[str]:
             event = "progress"
@@ -263,8 +282,9 @@ def create_app(agent: Optional[SupportAgent] = None, secret: Optional[str] = Non
     @app.post("/approvals/{thread_id}")
     def decide(thread_id: str, body: DecisionRequest, approver_id: Approver) -> DecisionResponse:
         def run(trace_id: str) -> DecisionResponse:
-            known_thread(thread_id)
+            owner = known_thread(thread_id)
             reply = agent.decide(thread_id, body.decision, approver_id, trace_id=trace_id)
+            portal.keep_decision(desk, agent, thread_id, owner, approver_id, reply)
             return DecisionResponse(
                 thread_id=thread_id, decision=body.decision,
                 refund_request_id=reply.refund_request_id, trace_id=reply.trace_id,
@@ -272,4 +292,5 @@ def create_app(agent: Optional[SupportAgent] = None, secret: Optional[str] = Non
 
         return guarded(run)
 
+    portal.add_routes(app, agent, desk, secret, caller, customer, approver, own_thread, guarded)
     return app

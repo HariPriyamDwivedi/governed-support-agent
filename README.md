@@ -28,6 +28,27 @@ generate -> guard_output --refund > 5000--> approval -> finalize -> END
             guard_output --otherwise-----------------> finalize -> END
 ```
 
+## The web app
+
+`docker compose up --build`, then open http://127.0.0.1:8000. Sign in as a customer in one tab and as the manager in another: each tab keeps its own person. The names and passwords are in `config/demo_accounts.yaml`, and the sign-in page has a button for each.
+
+- **Customers** pick an order and a problem, or just write. They can attach photos, videos and PDFs, and see where a refund stands. Past chats are kept.
+- **The manager** sees waiting refunds and tickets with the order, the proof and the chat. Refunds are approved or rejected; tickets are answered in the customer's chat. Both sides update within a few seconds.
+
+What happens to a file:
+
+| File | Who sees it | Limits |
+|---|---|---|
+| Photo (JPG, PNG, WebP) | People only. Saved again without its location and camera details | 10 MB |
+| Video (MP4, MOV, WebM) | People only. Kept as sent | 40 MB |
+| PDF | Its text is read here and redacted like a message before the agent uses it. A scan with no text goes to a person | 10 MB, first 10 pages |
+
+Photos and videos never go to a model, because personal data in a picture can't be hidden the way it can in text. Sending one opens a ticket, or joins the refund that is waiting. A PDF can inform an answer but can't start a refund, and one that tries to give the agent orders is blocked. Files are deleted after 30 days unless a person still has to look at them.
+
+The demo sign-in is off unless `SUPPORT_AGENT_DEMO_LOGIN=1`, which docker compose sets. Its passwords are public, so never turn it on for a real site.
+
+To work on the frontend (TypeScript, React, Vite): `cd frontend && npm ci && npm run dev`, with the service running. `API_URL` changes where it looks for the service.
+
 ## Run the service
 
 ```bash
@@ -67,6 +88,10 @@ curl -s localhost:8000/chat/$THREAD -H "Authorization: Bearer $CUSTOMER"
 | `GET /chat/{thread_id}` | customer | The latest reply, for example after an approval |
 | `GET /approvals/{thread_id}` | approver | The refund that's waiting: order, amount, redacted question |
 | `POST /approvals/{thread_id}` | approver | `approve` or `reject` |
+| `POST /files`, `GET /files/{id}` | customer; approver if it's in a case | Send and open a photo, video or PDF. The body is the file itself |
+| `GET /orders`, `/conversations`, `/chat/{thread_id}/messages` | customer | Their own orders, chats and messages |
+| `GET /cases`, `/cases/{id}`, `POST /cases/{id}/reply` | approver | What is waiting, one case, and answering a ticket |
+| `POST /login`, `GET /demo-accounts` | anyone, demo only | Sign in with a demo name and password |
 | `GET /health` | anyone | Up, live or offline, policy version |
 
 What it refuses: a bad or expired token (401), a customer approving a refund (403), someone else's conversation (404, the same as one that doesn't exist), approving something that isn't waiting (409), and more than 20 requests a minute from one customer (429). Errors never include the question or a stack trace.
@@ -230,7 +255,10 @@ The demo prints what the agent actually saw (with placeholders) next to the repl
 
 | Path | What it is |
 |---|---|
+| `frontend/` | The web app: TypeScript and React |
 | `support_agent/api.py` | The HTTP service |
+| `support_agent/portal.py`, `accounts.py` | The web app's routes; demo sign-in |
+| `support_agent/desk.py`, `files.py` | Messages, files and cases in the database; checking and cleaning what customers send |
 | `support_agent/auth.py`, `ratelimit.py` | Signed tokens and the command that issues them; per-customer request limit |
 | `support_agent/agent.py` | `SupportAgent`: redact, run the graph, restore, audit. What callers use |
 | `support_agent/pii.py` | Presidio redaction with Indian recognizers; placeholders and restore |
@@ -256,7 +284,7 @@ The demo prints what the agent actually saw (with placeholders) next to the repl
 | `GOVERNANCE.md` | The rules, the PII flow, the audit log, OWASP LLM Top 10 mapping |
 | `Dockerfile`, `docker-compose.yml`, `requirements.lock` | The image, how to run it, and hash-pinned dependencies |
 | `.github/workflows/ci.yml`, `scripts/` | CI, the dependency audit and the smoke test |
-| `tests/` | 381 tests, none calling a real model, including the eval gate. The six that need Postgres are skipped without one; CI always runs them |
+| `tests/` | 412 tests, none calling a real model, including the eval gate. The seven that need Postgres are skipped without one; CI always runs them |
 
 ## Known limits
 
@@ -264,7 +292,9 @@ The demo prints what the agent actually saw (with placeholders) next to the repl
 - It runs as one process, because placeholders and request counts are in memory. Conversations are in Postgres already; several workers would also need a shared store such as Redis for those two, and Postgres for orders and tickets.
 - Saved answers match exact repeats only, and a poor answer that passed the checks is repeated for up to 24 hours or until a restart.
 - Conversations are never deleted automatically, so Postgres keeps growing.
-- Nobody is notified when a refund is waiting or decided: the approver needs the thread id, and the customer has to ask `GET /chat/{thread_id}`.
+- The web app shows new refunds, tickets and answers within a few seconds, but nobody gets an email or a message when it's closed.
+- What a manager writes on a ticket appears in the chat, but the agent doesn't read it when answering later questions.
+- Videos keep their hidden data, such as where they were filmed, and files aren't scanned for viruses.
 - The eval cases are one question each. Behaviour across several turns is covered by unit tests (`tests/test_conversations.py`, `tests/test_follow_ups.py`), not scored.
 - The last three turns are kept word for word and older ones as a short summary, which can lose details. This was tried by hand on four long conversations with the real models, not scored, and the offline fake model finds the right order but doesn't word its answers well.
 - The Langfuse path has only been tested for handler selection, not against a live project.

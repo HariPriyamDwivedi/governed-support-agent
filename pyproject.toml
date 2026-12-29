@@ -24,6 +24,8 @@ dependencies = [
     "langfuse>=5.3",
     "fastapi>=0.168",
     "uvicorn>=0.58",
+    "pillow>=13",
+    "pypdf>=7.4",
     # spaCy's small English model, for finding names and places (12.8 MB).
     "en_core_web_sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl",
 ]

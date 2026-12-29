@@ -1,3 +1,10 @@
+FROM node:26-slim AS web
+WORKDIR /web
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+COPY frontend/ ./
+RUN npm run build
+
 FROM python:3.13-slim AS build
 WORKDIR /build
 COPY requirements.lock .
@@ -13,6 +20,7 @@ COPY support_agent/ support_agent/
 COPY config/ config/
 COPY data/kb/ data/kb/
 COPY data/ontology.yaml data/orders.json data/
+COPY --from=web /web/dist frontend/dist/
 
 # Everything the service writes goes under /app/var (a volume) or /tmp, so the
 # rest of the file system can be read-only.
@@ -26,6 +34,7 @@ ENV PATH=/opt/venv/bin:$PATH \
     SUPPORT_AGENT_AUDIT=/app/var/audit.jsonl \
     SUPPORT_AGENT_TRACE=/app/var/traces.jsonl \
     SUPPORT_AGENT_CHROMA=/app/var/chroma \
+    SUPPORT_AGENT_FILES=/app/var/uploads \
     SUPPORT_AGENT_MODEL_CACHE=/app/var/models \
     SUPPORT_AGENT_SECRET_FILE=/app/var/token.key
 

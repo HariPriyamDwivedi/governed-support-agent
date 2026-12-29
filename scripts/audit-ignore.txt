@@ -18,5 +18,7 @@ PYSEC-2026-4405
 PYSEC-2026-4406
 
 # Pillow: the flaw is in ImageMath. Pillow comes with fastembed for image models;
-# this project only embeds text and never opens an image.
+# since 2026-12-29 this
+# project also opens customers' photos (support_agent/files.py), but only with Image and
+# ImageOps. ImageMath is never imported; tests/test_portal.py checks that.
 CVE-2026-137940

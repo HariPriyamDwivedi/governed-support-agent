@@ -36,6 +36,7 @@ BLOCKED_PII_MESSAGE = (
     "Your message wasn't stored."
 )
 WAITING_MESSAGE = "A manager needs to approve this refund. We'll update you as soon as they decide."
+FILES_ADDED = "Thanks, I've added what you sent to your request."
 
 
 @dataclass
@@ -45,6 +46,9 @@ class Reply:
     ticket_id: Optional[str] = None
     refund_request_id: Optional[str] = None
     trace_id: Optional[str] = None
+    # The same turn with placeholders still in, which is the only form that may be stored.
+    asked: Optional[str] = None  # None if the message itself must not be kept
+    redacted: str = ""
 
 
 class NotWaiting(Exception):
@@ -105,27 +109,37 @@ class SupportAgent:
         }
 
     def ask(self, question: str, customer_id: str, thread_id: str, callbacks: list[Any] | None = None,
-            trace_id: str | None = None) -> Reply:
+            trace_id: str | None = None, files: list[dict] | None = None) -> Reply:
+        """files: what came with the message, each with its kind and, for a PDF, its text."""
         run = self._new_run(thread_id, trace_id)
         with self._lock(thread_id):
             redaction = self.redactor.redact(question, self._mappings.get(thread_id, {}))
             self.audit.record(
                 "request", thread_id, customer_id=customer_id, question_chars=len(question), pii=redaction.found,
-                trace_id=run.trace_id,
+                trace_id=run.trace_id, files=[f["kind"] for f in files or []],
             )
             if redaction.blocked:
                 self.audit.record("blocked", thread_id, reason="pii:" + ",".join(redaction.blocked))
                 return self._finish(run, Reply(BLOCKED_PII_MESSAGE, "blocked"))
             if self.waiting(thread_id):
                 # Running the graph again would drop the refund that is waiting.
-                return self._finish(run, Reply(WAITING_MESSAGE, "needs_approval"))
-            self._mappings[thread_id] = redaction.mapping
+                self._mappings[thread_id] = redaction.mapping
+                message = f"{FILES_ADDED} {WAITING_MESSAGE}" if files else WAITING_MESSAGE
+                return self._finish(run, Reply(message, "needs_approval", asked=redaction.text))
+            attachments, mapping = [], redaction.mapping
+            for f in files or []:
+                text = self.redactor.redact(f["text"], mapping)
+                mapping = text.mapping
+                attachments.append({"kind": f["kind"], "text": text.text})
+            self._mappings[thread_id] = mapping
             places = self.redactor.regions(redaction.mapping)
             payload = {
                 "question": redaction.text, "customer_id": customer_id, "places": places,
-                "saved": self.saved.get(redaction.text),
+                "saved": None if attachments else self.saved.get(redaction.text), "attachments": attachments,
             }
-            return self._run(run, payload, callbacks)
+            reply = self._run(run, payload, callbacks)
+            reply.asked = redaction.text
+            return reply
 
     def decide(self, thread_id: str, decision: str, approver: str, callbacks: list[Any] | None = None,
                trace_id: str | None = None) -> Reply:
@@ -235,6 +249,7 @@ class SupportAgent:
 
     def _finish(self, run: _Run, reply: Reply) -> Reply:
         reply.trace_id = run.trace_id
+        reply.redacted = reply.redacted or reply.text
         self.audit.record(
             "reply", run.thread_id, status=reply.status, ticket_id=reply.ticket_id,
             refund_request_id=reply.refund_request_id,
@@ -247,5 +262,9 @@ class SupportAgent:
     def _reply(self, thread_id: str, result: dict) -> Reply:
         if "__interrupt__" in result:
             return Reply(WAITING_MESSAGE, "needs_approval")
-        text = restore(result["final"], self._mappings.get(thread_id, {}))
-        return Reply(text, "answered", result.get("ticket_id"), result.get("refund_request_id"))
+        return Reply(self.restore(thread_id, result["final"]), "answered", result.get("ticket_id"),
+                     result.get("refund_request_id"), redacted=result["final"])
+
+    def restore(self, thread_id: str, text: str) -> str:
+        """Put the customer's own details back. For that customer's eyes only."""
+        return restore(text, self._mappings.get(thread_id, {}))
