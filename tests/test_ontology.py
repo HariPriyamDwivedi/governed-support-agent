@@ -105,3 +105,21 @@ def test_a_wrong_delivery_brings_in_the_claims_rule(onto, complaint):
 ])
 def test_other_kinds_of_wrong_are_not_a_wrong_delivery(onto, other):
     assert "wrong_item" not in onto.find_entities(other)
+
+
+@pytest.mark.parametrize("question", [
+    "Can I get my order today?", "Can it be delivered today?", "Do you have delivery today?", "Will it arrive today?",
+])
+def test_wanting_it_today_means_same_day_delivery(question):
+    assert "same_day" in Ontology.load().find_entities(question)
+
+
+@pytest.mark.parametrize("question", ["I ordered it today, can I cancel?", "My refund was approved today", "Today my TV broke"])
+def test_other_uses_of_today_are_not_same_day_delivery(question):
+    assert "same_day" not in Ontology.load().find_entities(question)
+
+
+def test_asking_which_cities_brings_in_the_city_list():
+    onto = Ontology.load()
+    chunks = onto.chunks_for(onto.policies_for(onto.find_entities("Which cities get same-day delivery?")))
+    assert any("Mumbai" in c.text for c in chunks) and any(c.source == "express_delivery.md" for c in chunks)

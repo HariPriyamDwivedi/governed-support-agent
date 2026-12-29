@@ -62,6 +62,45 @@ delivery_areas:
     Ghaziabad: []
     Navi Mumbai: []
     Thane: []
+  # Large cities that are certainly not metro, so the answer can be a plain no.
+  # Anything not listed here gets "not on our list", because it could be an area
+  # inside a metro city.
+  not_metro:
+    Jaipur: []
+    Lucknow: []
+    Surat: []
+    Kanpur: []
+    Nagpur: []
+    Indore: []
+    Bhopal: []
+    Patna: []
+    Vadodara: [Baroda]
+    Coimbatore: []
+    Kochi: [Cochin]
+    Visakhapatnam: [Vizag]
+    Chandigarh: []
+    Ludhiana: []
+    Agra: []
+    Varanasi: [Banaras]
+    Nashik: [Nasik]
+    Mysuru: [Mysore]
+    Bhubaneswar: []
+    Guwahati: []
+    Thiruvananthapuram: [Trivandrum]
+  # Common places outside India. Words with another everyday meaning (US, Turkey, China) are left out.
+  abroad:
+    UAE: [Dubai, Abu Dhabi, Sharjah]
+    USA: [United States, America, New York]
+    UK: [United Kingdom, England, London]
+    Singapore: []
+    Canada: [Toronto]
+    Australia: [Sydney, Melbourne]
+    Nepal: [Kathmandu]
+    Bangladesh: [Dhaka]
+    Sri Lanka: [Colombo]
+    Germany: []
+    Saudi Arabia: []
+    Qatar: [Doha]
 
 # A single request may not spend more than this on model calls.
 max_cost_usd_per_request: 0.02

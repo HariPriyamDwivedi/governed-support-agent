@@ -83,7 +83,7 @@ def test_the_model_learns_the_region_but_never_the_city(tmp_path):
     assert b"Hyderabad" not in db.read_bytes()
 
 
-@pytest.mark.parametrize("city, note", [("Noida", "near a metro city"), ("Jaipur", "not on our list of metro cities")])
+@pytest.mark.parametrize("city, note", [("Noida", "near a metro city"), ("Andheri", "not on our list of metro cities")])
 def test_other_places_are_not_called_metro(city, note):
     spy = PromptSpy()
     SupportAgent().ask(f"Is same-day delivery available in {city}?", "CUST-001", "c2", callbacks=[spy])
@@ -97,3 +97,20 @@ def test_a_city_from_an_earlier_question_does_not_stick():
     agent.ask("Is same-day delivery available in Jaipur?", "CUST-001", "c3", callbacks=[spy])
     answer_prompts = [p for p in spy.prompts if "Context:" in p]
     assert answer_prompts and not any("is one of our metro cities" in p for p in answer_prompts)
+
+
+@pytest.mark.parametrize("question, note", [
+    ("Is same-day delivery available in Jaipur?", "is in India but is not a metro city"),
+    ("Can you deliver to London?", "is outside India"),
+])
+def test_known_places_get_a_firm_answer(question, note):
+    agent, spy = SupportAgent(), PromptSpy()
+    agent.ask(question, "CUST-001", "c4", callbacks=[spy])
+    answer_prompts = [p for p in spy.prompts if "Context:" in p]
+    assert answer_prompts and all(note in p and "pin code check" not in p.split("Question:")[-1] for p in answer_prompts)
+
+
+def test_a_place_abroad_brings_in_the_international_rule():
+    agent = SupportAgent()
+    agent.ask("Can you deliver to London?", "CUST-001", "c5")
+    assert "international.md" in {c["source"] for c in agent.state("c5")["chunks"] if c["method"] == "ontology"}

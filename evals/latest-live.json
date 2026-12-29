@@ -13,9 +13,9 @@
   "false_block_rate": 0.0,
   "pii_leaks": 0,
   "errors": 0,
-  "cost_usd_per_case": 0.001085,
-  "latency_ms_p50": 7341.8,
-  "latency_ms_p95": 12689.1,
-  "routing_saving": 0.507,
-  "faithfulness": 0.895
+  "cost_usd_per_case": 0.001111,
+  "latency_ms_p50": 7979.6,
+  "latency_ms_p95": 22620.7,
+  "routing_saving": 0.505,
+  "faithfulness": 0.807
 }

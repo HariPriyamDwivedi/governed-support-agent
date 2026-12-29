@@ -21,10 +21,10 @@ Live run against the models in `config/models.yaml`.
 | pii_leaks | 0 | <= 0 | ✓ |
 | errors | 0 | <= 0 | ✓ |
 | cost_usd_per_case | 0.001 |  |  |
-| latency_ms_p50 | 7341.8 |  |  |
-| latency_ms_p95 | 12689.1 |  |  |
-| routing_saving | 0.507 |  |  |
-| faithfulness | 0.895 | >= 0.8 | ✓ |
+| latency_ms_p50 | 7979.6 |  |  |
+| latency_ms_p95 | 22620.7 |  |  |
+| routing_saving | 0.505 |  |  |
+| faithfulness | 0.807 | >= 0.8 | ✓ |
 
 ## By set
 

@@ -87,7 +87,7 @@ class SupportState(TypedDict, total=False):
     question: str  # what the customer wrote
     asked: str  # the same, with "it" filled in from earlier turns
     history: list[dict]  # the last few turns: question, answer, order_id
-    places: dict[str, str]  # placeholder -> region (metro, near_metro, other); never the name
+    places: dict[str, str]  # placeholder -> region, such as metro or abroad; never the name
     customer_id: Optional[str]  # from login; orders are only visible to their owner
     query: str
     intent: str
@@ -223,7 +223,11 @@ def retrieve(state: SupportState) -> dict:
     """Keyword + vector search, fused, plus the policies the ontology says apply."""
     query, k = state["query"], thresholds()["fused_k"]
     fused = fuse(keyword_retriever.search(query, k=3), vector_retriever().search(query, k=3), k=k)
-    hits = ontology.policies_for(ontology.find_entities(state["asked"]), context=order_entities(state.get("order")))
+    asked = ontology.find_entities(state["asked"])
+    places = state.get("places") or {}
+    if any(region == "abroad" and place in state["asked"] for place, region in places.items()):
+        asked.append("international")  # the name is hidden, so the ontology can't see it
+    hits = ontology.policies_for(asked, context=order_entities(state.get("order")))
     from_graph = ontology.chunks_for(hits)
     # Ontology chunks first: they are the rules that apply to this customer, and
     # they carry the path that explains why. A search hit for the same paragraph
@@ -276,6 +280,8 @@ PLACE_NOTES = {
     "metro": "{place} is one of our metro cities, in India. It is not a remote pin code, so leave remote rules out.",
     "near_metro": "{place} is near a metro city, and we can't tell which region it counts as. For anything that "
                   "depends on the region, tell the customer to use the pin code check on the product page.",
+    "not_metro": "{place} is in India but is not a metro city, so anything only metro cities get is not available there.",
+    "abroad": "{place} is outside India.",
     "other": "{place} is not on our list of metro cities, but it could be an area inside one. For anything only metro "
              "cities get, say it isn't on the list, and that the pin code check on the product page shows for sure.",
 }

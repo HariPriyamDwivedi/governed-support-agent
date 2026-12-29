@@ -29,12 +29,14 @@ class DeliveryAreas(BaseModel):
     model_config = ConfigDict(extra="forbid")
     metro: dict[str, list[str]]  # city -> its other spellings
     near_metro: dict[str, list[str]]
+    not_metro: dict[str, list[str]]
+    abroad: dict[str, list[str]]
 
     def cities(self) -> dict[str, str]:
         """Every spelling, in lower case, and the region it belongs to."""
         return {
             name.lower(): region
-            for region, group in (("metro", self.metro), ("near_metro", self.near_metro))
+            for region, group in self
             for city, others in group.items()
             for name in (city, *others)
         }

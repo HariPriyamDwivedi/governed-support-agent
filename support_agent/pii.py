@@ -115,7 +115,8 @@ class Redactor:
         return found
 
     def regions(self, mapping: dict[str, str]) -> dict[str, str]:
-        """Which region each hidden place is in: metro, near_metro or other.
+        """Which region each hidden place is in: metro, near_metro,
+        not_metro, abroad, or other if it isn't listed.
         This is all the model is told about where a customer lives."""
         out = {}
         for placeholder, value in mapping.items():

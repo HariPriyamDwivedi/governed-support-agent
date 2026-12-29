@@ -17,7 +17,11 @@ entities:
   # shipping methods
   standard: {type: ShippingMethod, aliases: [standard delivery, standard shipping]}
   express:  {type: ShippingMethod, aliases: [express]}
-  same_day: {type: ShippingMethod, aliases: [same-day, same day]}
+  # "today" only as a wish for delivery: not "I ordered it today".
+  same_day:
+    type: ShippingMethod
+    aliases: [same-day, same day, get it today, get my order today, order today, deliver today, deliver it today,
+              delivered today, delivery today, arrive today, reach me today]
 
   # regions
   metro:         {type: Region, aliases: [metro, metro city]}
@@ -61,6 +65,7 @@ entities:
   express_service:          {type: Policy, doc: express_delivery.md}
   same_day_service:         {type: Policy, doc: express_delivery.md}
   remote_delivery:          {type: Policy, doc: delivery_regions.md}
+  metro_cities:             {type: Policy, doc: delivery_regions.md, aliases: [which cities, what cities, which city, metro cities]}
   no_international:         {type: Policy, doc: international.md}
   cod_rules:                {type: Policy, doc: cod_policy.md}
   upi_refund_time:          {type: Policy, doc: payment_methods.md}
@@ -108,6 +113,7 @@ relations:
   - [same_day_service, applies_to, metro]
   - [same_day_service, excludes, remote]
   - [remote_delivery, applies_to, remote]
+  - [metro_cities, applies_to, metro]
   - [no_international, applies_to, international]
   # payments and cancellations
   - [cod_rules, applies_to, cod]
