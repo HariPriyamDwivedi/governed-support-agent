@@ -9,7 +9,7 @@ from langchain_core.language_models.fake_chat_models import FakeListChatModel
 
 import support_agent.graph as graph_module
 from support_agent.graph import TROUBLE_MESSAGE, build_graph
-from support_agent.offline_model import OfflineChatModel
+from support_agent.offline_model import DONT_KNOW, OfflineChatModel
 from support_agent.usage import UsageLog
 
 
@@ -256,3 +256,22 @@ def test_order_status_question_answers_from_the_order():
     assert result["grounded"]
     assert any(c["method"] == "order" and "shipped" in c["text"] for c in result["chunks"])
     assert "shipped" in result["final"]
+
+
+@pytest.mark.parametrize("said", [
+    "I don't know.",
+    "I don’t know. The provided context does not mention points.",
+    "I'm sorry, but I do not know.",
+])
+def test_model_saying_it_does_not_know_opens_no_ticket(monkeypatch, said):
+    use_models(monkeypatch, fast=OfflineChatModel(group="fast"), smart=FakeListChatModel(responses=[said]))
+    result = run(build_graph(), {"question": "How long does express shipping take?"}, "model-dont-know")
+    assert result["final"] == DONT_KNOW
+    assert result["ticket_id"] is None
+
+
+def test_partly_unknown_answer_with_a_source_is_kept(monkeypatch):
+    said = "I don't know the exact hour, but express takes 1 to 2 working days [express_delivery.md]."
+    use_models(monkeypatch, fast=OfflineChatModel(group="fast"), smart=FakeListChatModel(responses=[said]))
+    result = run(build_graph(), {"question": "How long does express shipping take?"}, "partly-unknown")
+    assert result["final"] == said

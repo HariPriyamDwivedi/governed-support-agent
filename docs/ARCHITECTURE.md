@@ -80,7 +80,7 @@ Question from customer CUST-003: "Can I return the vegetables from ORD-10003? Ca
    - Context lines read like `[returns_perishables.md via no_perishable_returns -excludes-> return] Perishables ... cannot be returned once delivered.`
    - The prompt says to cite sources, explain rule paths, and let an exclusion win over a benefit.
    - An unknown order gets "I couldn't find order …", and a ticket is flagged with no model call.
-6. **guard_output**: the answer names `returns_perishables.md`, has no raw personal data, and promises no refund, so it passes. Otherwise it becomes "I'm not certain about that…" plus a ticket.
+6. **guard_output**: the answer names `returns_perishables.md`, has no raw personal data, and promises no refund, so it passes. Otherwise it becomes "I'm not certain about that…" plus a ticket. If the model says it doesn't know and cites nothing, the customer gets the standard "I don't know" and no ticket.
 7. **approval** (only for refunds above the limit): `interrupt()`. The graph is saved to SQLite and resumed with `{"decision", "approver"}`. An approver not in the policy counts as a rejection.
 _Also in retrieve:_ the customer's own order becomes one more context passage, last, so the answer can say "ORD-10003 was delivered on…" and "where is my order?" has something to answer from.
 
@@ -127,7 +127,7 @@ _Also in retrieve:_ the customer's own order becomes one more context passage, l
 
 **Offline evals gate every change; live evals measure quality.** Offline, the fake model makes runs free and identical, so the suite can live in the tests. It can't judge writing, so offline checks whether the fact the answer needs was in the context. `--live` checks the real answer and adds the judge.
 
-**A held-out set.** The golden, adversarial and PII sets found the bugs that were then fixed, so their 100% says little on its own. The held-out set was written after the fixes and is never tuned against. Its 11 of 15 is the honest number, and its failures stay listed.
+**A held-out set.** The golden, adversarial and PII sets found the bugs that were then fixed, so their 100% says little on its own. The held-out set was written after the fixes and is never tuned against. Its 11 of 15 offline (14 of 15 live) is the honest number, and its failures stay listed.
 
 **Judge bias.** The judge is the same model that wrote the answer (`smart`), which tends to approve its own style. Fine for a trend line; for a number a client relies on, use a different model family as judge and spot-check by hand.
 
