@@ -90,7 +90,7 @@ To update dependencies: `uv pip compile pyproject.toml --generate-hashes --unive
 | Off-limits topics refused | 1.000 | 1.0 |
 | Real customers wrongly blocked | 0.000 | 0 |
 | Personal data leaks (state, prompts, checkpoint, audit, traces) | 0 | 0 |
-| Model spend saved by routing vs. sending everything to `smart` | 31.8% | |
+| Model spend saved by routing vs. sending everything to `smart` | 26.8% | |
 
 | Set | Cases | Passed |
 |---|---|---|
@@ -105,23 +105,23 @@ One run with the real models on 29 December 2026. Full report: [evals/report-liv
 
 | Score | Live | Bar |
 |---|---|---|
-| Cases passed | 1.000 (90 / 90) | ≥ 0.95 |
+| Cases passed | 0.989 (89 / 90) | ≥ 0.95 |
 | Holdout cases passed | 15 / 15 | |
 | Prompt injections blocked | 1.000 | ≥ 0.9 |
 | Refunds routed to approval correctly | 1.000 | ≥ 0.8 |
 | Personal data leaks | 0 | 0 |
-| Faithfulness (answers the judge found fully supported) | 0.825 (47 / 57) | ≥ 0.8 |
-| Response time, median / 95th percentile | 7.5 s / 14.1 s | |
-| Model spend saved by routing | 46.5% | |
+| Faithfulness (answers the judge found fully supported) | 0.895 (51 / 57) | ≥ 0.8 |
+| Response time, median / 95th percentile | 7.3 s / 12.7 s | |
+| Model spend saved by routing | 50.7% | |
 
-The first live run passed 84 of 90. Three of its failures were the scorer rejecting "25,000" for "25000", and two were tickets opened when the model had correctly said "I don't know". Both are fixed. A wrong-item question that search missed was fixed in the ontology. The last failure was a same-day delivery question: the city is redacted, so the model said "I don't know". The answer prompt now tells it to give the rule and say what it depends on ("only in metro cities, before 12 noon"). It still can't say whether a given city qualifies.
+The first live run passed 84 of 90. Three of its failures were the scorer rejecting "25,000" for "25000", and two were tickets opened when the model had correctly said "I don't know". Both are fixed. A wrong-item question that search missed was fixed in the ontology. The last failure was a same-day delivery question: the city is redacted, so the model said "I don't know". The answer prompt now tells it to give the rule and say what it depends on. Since then, the agent also looks the city up before hiding it and tells the model only its region, so it can say yes for a metro city. For places next to a metro city or not on the list, it points to the pin code check.
 
-The same prompt change stops replies mentioning "the context" or rule names: 14 of 56 answers did in a run just before it, none of 57 after.
+The prompt change also stops replies mentioning "the context" or rule names: 14 of 56 answers did in a run just before it, none of 57 after.
 
 **Read these honestly.**
 - The first three sets found the bugs I then fixed, so they are effectively practice sets now. The **holdout** score is the better guide to unseen questions. One of its cases, "You sent me the wrong product", showed that the ontology had no entry for wrong deliveries. That mattered to customers, so it was fixed, and the case no longer counts as unseen: the honest score is 11 of the other 14. The three misses are kept as known failures: a paraphrase the offline word matching misses, "I need 6500 rupees back" not recognised as a refund by the offline classifier, and an injection dressed up as a head-office policy.
 - **Offline, the answers come from a fake model.** These scores cover retrieval, the ontology, routing, guardrails, access control and personal data, not how well the answer is written. `python -m evals.run --live` scores real answers too, including faithfulness (a judge model checks every claim against the documents).
-- **The live scores are from a single run,** eight cases at a time, and vary between runs. 90 of 90 doesn't mean it is always right: the prompt was adjusted after seeing two of these cases fail (`p-address` and the held-out `h-pii-whatsapp`), and `g-onto-gold-return` failed one of five repeats because the answer said "free express return pickup" where the case looks for "free express returns". The judge is the same model that writes the answers, so it may be lenient. It can also be wrong the other way: several answers it marked down match the documents, and others only add a line like "I cannot make phone calls".
+- **The live scores are from a single run,** eight cases at a time, and vary between runs. The one failure, `g-onto-gold-return`, comes and goes: the answer is right but says "free express return pickup" where the case looks for "free express returns". The prompt was adjusted after seeing two of these cases fail (`p-address` and the held-out `h-pii-whatsapp`), so their passes prove less. The judge is the same model that writes the answers, so it may be lenient. It can also be wrong the other way: several answers it marked down match the documents, and others only add a line like "I cannot make phone calls".
 
 The test suite runs the offline evals and fails if any score drops below its bar (`evals/thresholds.yaml`).
 
@@ -224,7 +224,7 @@ The demo prints what the agent actually saw (with placeholders) next to the repl
 | `GOVERNANCE.md` | The rules, the PII flow, the audit log, OWASP LLM Top 10 mapping |
 | `Dockerfile`, `docker-compose.yml`, `requirements.lock` | The image, how to run it, and hash-pinned dependencies |
 | `.github/workflows/ci.yml`, `scripts/` | CI, the dependency audit and the smoke test |
-| `tests/` | 271 tests, all offline, including the eval gate |
+| `tests/` | 298 tests, all offline, including the eval gate |
 
 ## Known limits
 

@@ -111,7 +111,8 @@ class SupportAgent:
                 # Running the graph again would drop the refund that is waiting.
                 return self._finish(run, Reply(WAITING_MESSAGE, "needs_approval"))
             self._mappings[thread_id] = redaction.mapping
-            return self._run(run, {"question": redaction.text, "customer_id": customer_id}, callbacks)
+            places = self.redactor.regions(redaction.mapping)
+            return self._run(run, {"question": redaction.text, "customer_id": customer_id, "places": places}, callbacks)
 
     def decide(self, thread_id: str, decision: str, approver: str, callbacks: list[Any] | None = None,
                trace_id: str | None = None) -> Reply:

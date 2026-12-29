@@ -72,3 +72,28 @@ def test_street_address_is_redacted(redactor):
 def test_the_stores_own_country_is_not_redacted(redactor):
     assert redactor.redact("Do you ship outside India?", {}).text == "Do you ship outside India?"
     assert "Dubai" not in redactor.redact("Do you ship to Dubai?", {}).text
+
+
+@pytest.mark.parametrize("city", ["Mumbai", "Delhi", "Bengaluru", "Bangalore", "Hyderabad", "Chennai", "Kolkata",
+                                  "Calcutta", "Ahmedabad", "Pune", "pune", "Noida", "Navi Mumbai"])
+def test_listed_cities_are_always_redacted(redactor, city):
+    for text in (f"Is same-day delivery available in {city}?", f"I live at 14 MG Road, {city}. Is it available?"):
+        r = redactor.redact(text, {})
+        assert city not in r.text and "Navi" not in r.text, r.text
+        assert "<LOCATION_1>" in r.text
+
+
+@pytest.mark.parametrize("text, regions", [
+    ("Same-day in Pune?", ["metro"]),
+    ("Same-day in bangalore?", ["metro"]),
+    ("I live at 14 MG Road, Bengaluru, Karnataka.", ["metro"]),
+    ("Same-day in Navi Mumbai?", ["near_metro"]),  # not Mumbai
+    ("Same-day in Jaipur?", ["other"]),
+    ("Same-day from Mumbai to Jaipur?", ["metro", "other"]),
+    ("I'm at 14 Delhi Road, is same-day available?", []),  # a street, not the city
+    ("I'm on Delhi Road, is same-day available?", []),
+    ("Mail me at pune@example.com", []),
+])
+def test_places_are_sorted_into_regions_before_they_are_hidden(redactor, text, regions):
+    found = list(redactor.regions(redactor.redact(text, {}).mapping).values())
+    assert found[:len(regions)] == regions and ("metro" in found) == ("metro" in regions)

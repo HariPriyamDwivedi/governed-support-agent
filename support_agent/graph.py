@@ -87,6 +87,7 @@ class SupportState(TypedDict, total=False):
     question: str  # what the customer wrote
     asked: str  # the same, with "it" filled in from earlier turns
     history: list[dict]  # the last few turns: question, answer, order_id
+    places: dict[str, str]  # placeholder -> region (metro, near_metro, other); never the name
     customer_id: Optional[str]  # from login; orders are only visible to their owner
     query: str
     intent: str
@@ -271,6 +272,21 @@ def context_line(c: Chunk) -> str:
     return f"[{label}] {c.text}"
 
 
+PLACE_NOTES = {
+    "metro": "{place} is one of our metro cities, in India. It is not a remote pin code, so leave remote rules out.",
+    "near_metro": "{place} is near a metro city, and we can't tell which region it counts as. For anything that "
+                  "depends on the region, tell the customer to use the pin code check on the product page.",
+    "other": "{place} is not on our list of metro cities, but it could be an area inside one. For anything only metro "
+             "cities get, say it isn't on the list, and that the pin code check on the product page shows for sure.",
+}
+
+
+def with_places(question: str, places: dict[str, str]) -> str:
+    """The question, plus the region of each hidden place it mentions."""
+    notes = [PLACE_NOTES[region].format(place=place) for place, region in places.items() if place in question]
+    return f"{question}\n\nNote from our system: {' '.join(notes)}" if notes else question
+
+
 def generate(state: SupportState, config: RunnableConfig) -> dict:
     if state.get("order_missing"):
         return {
@@ -282,9 +298,10 @@ def generate(state: SupportState, config: RunnableConfig) -> dict:
         return {"answer": DONT_KNOW, "needs_ticket": False}  # nothing to answer from: no model call
 
     context = "\n".join(context_line(c) for c in chunks)
+    question = with_places(state["asked"], state.get("places") or {})
     chain = ANSWER_PROMPT | get_chat_model("smart") | StrOutputParser()
     try:
-        return {"answer": chain.invoke({"question": state["asked"], "context": context}, config), "needs_ticket": False}
+        return {"answer": chain.invoke({"question": question, "context": context}, config), "needs_ticket": False}
     except BudgetExceeded:
         raise  # the cost ceiling ends the request; SupportAgent handles it
     except Exception:

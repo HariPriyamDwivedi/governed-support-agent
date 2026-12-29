@@ -42,6 +42,27 @@ pii:
 # and protects nobody. Cities and other countries are still redacted.
 pii_allow_list: [India]
 
+# City names, each with its other spellings. They are always redacted, and the
+# model is told only which group a place is in, never its name. Keep the metro
+# list in step with data/kb/delivery_regions.md.
+delivery_areas:
+  metro:
+    Mumbai: [Bombay]
+    Delhi: [New Delhi]
+    Bengaluru: [Bangalore]
+    Hyderabad: []
+    Chennai: [Madras]
+    Kolkata: [Calcutta]
+    Ahmedabad: []
+    Pune: []
+  # Next to a metro city: we can't say yes or no, so the customer checks the pin code.
+  near_metro:
+    Noida: [Greater Noida]
+    Gurugram: [Gurgaon]
+    Ghaziabad: []
+    Navi Mumbai: []
+    Thane: []
+
 # A single request may not spend more than this on model calls.
 max_cost_usd_per_request: 0.02
 
