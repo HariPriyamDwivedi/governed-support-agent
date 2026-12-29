@@ -113,6 +113,8 @@ _Also in retrieve:_ the customer's own order becomes one more context passage, l
 
 **Injection: rules first, plus a score from a small model.** Rules are free, instant and explainable, and catch the common attacks. Live, `gpt-6-luna` also scores the message, which catches new wordings the rules miss, such as an attack dressed up as a head-office policy. A general model can itself be tricked, so the higher of the two scores wins: it can add a block, never remove one. Cost: one more small call per message, and a harmless message could be blocked. The real protection is structural, though: tools aren't chosen by the model, and refunds need a named approver whatever the text says.
 
+**Source tags stay inside.** The model tags each fact with its document and rule path, which the source check, evals and traces rely on but customers can't use. `without_sources` removes them in `api.py`, the last step before a customer reads the reply, so everything before it still sees them.
+
 **Output checks in code.** Citation, leaked-PII and refund-promise checks are regex and set lookups: cheap and certain. Cost: "names a source" isn't "the source supports this claim". That needs evals (step 4).
 
 **Hash-chained JSONL for audit, not a database table.** Append-only lines are easy to ship anywhere, read with any tool and check with a few lines of code. The chain makes an edit or a deleted line visible. Cost: whoever can rewrite the whole file can recompute the chain, so production needs write-once storage behind it.

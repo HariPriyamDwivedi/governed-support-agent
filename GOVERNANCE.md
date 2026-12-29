@@ -48,7 +48,7 @@ reply ── placeholders swapped back to the customer's own values at the very 
 - Blocked topics from the policy get a polite refusal and no model call.
 
 **On the way out** (`guard_output`, after the answer is written):
-- The answer must name a source document it was given.
+- The answer must name a source document it was given. Customers don't see the names: the API removes them after this check, and the saved conversation keeps them.
 - It must not contain a raw phone number, email, Aadhaar-shaped or card-shaped number.
 - It must not say a refund is approved, processed or credited unless a named approver approved it.
 

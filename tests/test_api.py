@@ -172,3 +172,13 @@ def test_waiting_refund_survives_a_restart(monkeypatch, tmp_path, redactor):
     assert again.post(f"/approvals/{thread}", json={"decision": "approve"}, headers=ASHA).status_code == 200
     assert "RFD-0001" in again.get(f"/chat/{thread}", headers=auth("CUST-004")).json()["reply"]
     assert ask(again, {**SHIPPING, "thread_id": thread}, "CUST-002").status_code == 404
+
+
+def test_replies_hide_source_tags_but_the_agent_keeps_them(client, agent):
+    body = {"question": "Can I return the vegetables from ORD-10003?"}
+    first = ask(client, body, "CUST-003").json()
+    latest = client.get(f"/chat/{first['thread_id']}", headers=auth("CUST-003")).json()
+    for reply in (first["reply"], latest["reply"]):
+        assert "cannot be returned" in reply
+        assert ".md" not in reply and "->" not in reply and "source:" not in reply
+    assert "returns_perishables.md" in agent.state(first["thread_id"])["final"]  # still there to check

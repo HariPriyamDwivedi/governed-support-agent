@@ -151,7 +151,7 @@ Keyword search indexes each paragraph together with its document's title, and ne
 - **Policy in one file.** `config/policy.yaml` holds the refund limit, approvers, blocked topics, what to do with each kind of personal data, the cost ceiling per request and the allowed models. It's validated at startup.
 - **PII redaction** with [Presidio](https://github.com/microsoft/presidio) and spaCy, plus our own recognizers for Indian mobile numbers, UPI IDs and IFSC codes. It happens in `SupportAgent`, before the graph, so models, saved state, tickets and logs only ever see `<PHONE_NUMBER_1>`.
 - **Input checks:** prompt-injection rules, plus a score from a small model when live; blocked topics get a polite refusal.
-- **Output checks:** the answer must cite a source, mustn't contain raw personal data, and mustn't promise a refund nobody approved. Otherwise it becomes a ticket. A plain "I don't know" has nothing to cite, so it gets the standard "I don't know" reply and no ticket.
+- **Output checks:** the answer must cite a source, mustn't contain raw personal data, and mustn't promise a refund nobody approved. Otherwise it becomes a ticket. A plain "I don't know" has nothing to cite, so it gets the standard "I don't know" reply and no ticket. The HTTP API removes the source tags from replies, since they are internal; the terminal demo, traces and evals keep them.
 - **Access:** order lookups are scoped to the customer. Someone else's order looks exactly like one that doesn't exist. Only approvers named in the policy can approve refunds.
 - **Audit log:** every request, block, model call, tool call, approval and reply, hash-chained so edits show up. `python -m support_agent.audit verify` checks it.
 - **Cost ceiling:** a request stops and raises a ticket once its model calls hit the policy's limit.
@@ -222,7 +222,7 @@ The demo prints what the agent actually saw (with placeholders) next to the repl
 | `GOVERNANCE.md` | The rules, the PII flow, the audit log, OWASP LLM Top 10 mapping |
 | `Dockerfile`, `docker-compose.yml`, `requirements.lock` | The image, how to run it, and hash-pinned dependencies |
 | `.github/workflows/ci.yml`, `scripts/` | CI, the dependency audit and the smoke test |
-| `tests/` | 260 tests, all offline, including the eval gate |
+| `tests/` | 271 tests, all offline, including the eval gate |
 
 ## Known limits
 
