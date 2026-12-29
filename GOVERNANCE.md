@@ -15,7 +15,7 @@ One file, [`config/policy.yaml`](config/policy.yaml), reviewed like code. It is 
 | Per type of personal data: redact or block | `pii` | card numbers block; everything else is redacted |
 | Most a single request may spend on models | `max_cost_usd_per_request` | $0.02 |
 | Requests per customer per minute, longest question, token lifetime | `api` | 20, 2,000 characters, 24 hours |
-| Models that may be configured at all | `allowed_models` | the three Groq models in `config/models.yaml` |
+| Models that may be configured at all | `allowed_models` | the OpenAI and Gemini models in `config/models.yaml` |
 
 ## What happens to personal data
 
@@ -44,7 +44,7 @@ reply ── placeholders swapped back to the customer's own values at the very 
 ## Guardrails
 
 **On the way in** (`guard_input`, the first node):
-- Prompt injection: rules for the common phrasings ("ignore previous instructions", "you are now…", fake `SYSTEM:` lines, "pretend you are the manager"). When running live, Meta's Llama Prompt Guard 2 (86M) on Groq scores the text too, and the higher score wins.
+- Prompt injection: rules for the common phrasings ("ignore previous instructions", "you are now…", fake `SYSTEM:` lines, "pretend you are the manager"). When running live, a small OpenAI model scores the text too, and the higher score wins, so it can never overrule the rules.
 - Blocked topics from the policy get a polite refusal and no model call.
 
 **On the way out** (`guard_output`, after the answer is written):
@@ -91,7 +91,7 @@ It prints `OK` or the first line where the chain breaks.
 
 | Risk | What's done here | Gap |
 |---|---|---|
-| LLM01 Prompt injection | Rules + Prompt Guard before any model call; tools aren't model-chosen; refunds need a named approver whatever the model says | Rules miss new phrasings; injection inside retrieved documents isn't scanned (the documents are ours) |
+| LLM01 Prompt injection | Rules + a model score before the message is processed; tools aren't model-chosen; refunds need a named approver whatever the model says | Rules miss new phrasings; injection inside retrieved documents isn't scanned (the documents are ours) |
 | LLM02 Sensitive information disclosure | Redaction before the graph; output PII check; order lookups scoped to the customer; audit holds counts only | spaCy's small model misses some names (a lone first name); a placeholder mapping lives in process memory |
 | LLM03 Supply chain | Every dependency, the spaCy model included, locked with hashes; audited for known vulnerabilities on every push and weekly; GitHub Actions pinned to commits; model allow-list | No SBOM or image signing. 14 audit entries with no fix available are accepted, with reasons, in `scripts/audit-ignore.txt` |
 | LLM04 Data and model poisoning | The knowledge base and ontology are files in this repo, changed only by review | No signing of the knowledge base |
@@ -109,12 +109,12 @@ Traces record each node, model call and tool call with timing, tokens and cost. 
 ## Secrets
 
 - Keys only come from `.env`, which is git-ignored. `.env.example` has empty values.
-- `tests/test_no_secrets.py` fails if any tracked file contains a Groq, OpenAI-style, AWS or Langfuse key or a private key, or if `.env`, a database or the audit log is tracked.
+- `tests/test_no_secrets.py` fails if any tracked file contains a Groq, Google, OpenAI-style, AWS or Langfuse key or a private key, or if `.env`, a database or the audit log is tracked.
 - `.pre-commit-config.yaml` runs gitleaks before each commit (`pip install pre-commit && pre-commit install`).
 
 ## Known gaps
 
 - The hash chain catches edits to the file, not someone who rewrites the whole file and recomputes every hash. In production, ship the lines to append-only storage (for example S3 with Object Lock) or a write-once log service.
-- The Prompt Guard path is wired and falls back to rules on any error, but it hasn't been run against the real Groq API; the tests cover the rules.
+- The live injection score comes from a general model that could itself be tricked into a low score, and it falls back to rules on any error. The automated tests cover the rules, not the model's judgement.
 - The service issues its own demo tokens. A real deployment verifies its identity provider's, and needs a way to revoke one early.
 - The service runs as one process, and rate limits reset when it restarts.

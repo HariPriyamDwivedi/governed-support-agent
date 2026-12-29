@@ -3,8 +3,8 @@
 Nodes ask for a *group* ("fast" or "smart"), never a model id. The groups,
 their providers and the fallbacks live in config/models.yaml.
 
-With no GROQ_API_KEY (or SUPPORT_AGENT_OFFLINE=1) an offline fake model is
-used instead, so the agent and its tests run without any network.
+Unless every API key that file names is set (or with SUPPORT_AGENT_OFFLINE=1)
+an offline fake model is used instead, so the agent and its tests run without any network.
 """
 
 from __future__ import annotations
@@ -24,10 +24,21 @@ GROUPS = ("fast", "smart", "guard")
 Group = Literal["fast", "smart"]
 
 
+@lru_cache(maxsize=1)
+def _key_names() -> tuple[str, ...]:
+    """The environment variables config/models.yaml reads its API keys from."""
+    refs = [entry["litellm_params"].get("api_key", "") for entry in load_model_config()["model_list"]]
+    return tuple(sorted({ref.removeprefix("os.environ/") for ref in refs if ref.startswith("os.environ/")}))
+
+
+def missing_keys() -> list[str]:
+    return [name for name in _key_names() if not os.getenv(name)]
+
+
 def is_offline() -> bool:
     if os.getenv("SUPPORT_AGENT_OFFLINE", "").strip() == "1":
         return True
-    return not os.getenv("GROQ_API_KEY")
+    return bool(missing_keys())
 
 
 def load_model_config(path: Path = CONFIG_PATH) -> dict:

@@ -83,7 +83,7 @@ def _price(model: str, prompt: int, completion: int) -> float:
 def routing_saving(results: list["CaseResult"]) -> float | None:
     """Share of model spend saved by routing small jobs to `fast`, compared
     with sending every call to `smart`. Uses the token counts of this run and
-    Groq's list prices for the configured models, so it works offline too."""
+    list prices for the configured models, so it works offline too."""
     models = _live_models()
     routed = all_smart = 0.0
     for r in results:

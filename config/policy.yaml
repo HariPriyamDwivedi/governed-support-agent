@@ -47,9 +47,8 @@ max_cost_usd_per_request: 0.02
 
 # Only these models may be configured in config/models.yaml.
 allowed_models:
-  - groq/openai/gpt-oss-20b
-  - groq/openai/gpt-oss-120b
-  - groq/meta-llama/llama-prompt-guard-2-86m
+  - openai/gpt-6-luna
+  - gemini/gemini-3.8-flash
 
 # Limits on the HTTP service.
 api:

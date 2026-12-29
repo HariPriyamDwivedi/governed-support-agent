@@ -32,7 +32,7 @@ def main() -> None:
     thread = str(uuid.uuid4())
 
     agent = SupportAgent(checkpointer=make_checkpointer(ROOT / "data" / "checkpoints.sqlite"))
-    print("Mode:    ", "offline fake model" if is_offline() else "live (Groq via LiteLLM)")
+    print("Mode:    ", "offline fake model" if is_offline() else "live (OpenAI and Gemini via LiteLLM)")
     print("Customer:", customer)
 
     reply = agent.ask(question, customer, thread)

@@ -8,6 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SECRET_PATTERNS = {
     "Groq key": re.compile(r"gsk_[A-Za-z0-9]{20,}"),
+    "Google key": re.compile(r"\bAIza[A-Za-z0-9_-]{35}|\bAQ\.[A-Za-z0-9_-]{20,}"),
     "OpenAI-style key": re.compile(r"\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}"),
     "AWS access key": re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
     "private key": re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
@@ -39,3 +40,5 @@ def test_no_keys_in_tracked_files():
 def test_the_scan_catches_a_planted_key():
     planted = "GROQ_API_KEY=gsk_" + "a1B2c3D4" * 4
     assert SECRET_PATTERNS["Groq key"].search(planted)
+    for prefix in ("AIza", "AQ."):  # the older and newer Google formats
+        assert SECRET_PATTERNS["Google key"].search(f"GOOGLE_API_KEY={prefix}" + "a1B2c3D4e" * 4)

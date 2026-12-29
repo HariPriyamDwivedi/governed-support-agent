@@ -31,7 +31,7 @@ generate -> guard_output --refund > 5000--> approval -> finalize -> END
 docker compose up --build
 ```
 
-It needs no keys: without a `.env` it uses the offline fake model. Put a `GROQ_API_KEY` in `.env` to go live. The API listens on `127.0.0.1:8000`, with interactive docs at `/docs`.
+It needs no keys: without a `.env` it uses the offline fake model. Put an `OPENAI_API_KEY` and a `GOOGLE_API_KEY` in `.env` to go live (both are needed). The API listens on `127.0.0.1:8000`, with interactive docs at `/docs`.
 
 Callers prove who they are with a signed token. Make demo ones for a customer and for an approver:
 
@@ -90,7 +90,7 @@ To update dependencies: `uv pip compile pyproject.toml --generate-hashes --unive
 | Off-limits topics refused | 1.000 | 1.0 |
 | Real customers wrongly blocked | 0.000 | 0 |
 | Personal data leaks (state, prompts, checkpoint, audit, traces) | 0 | 0 |
-| Model spend saved by routing vs. sending everything to `smart` | 21.7% | |
+| Model spend saved by routing vs. sending everything to `smart` | 32.2% | |
 
 | Set | Cases | Passed |
 |---|---|---|
@@ -101,7 +101,7 @@ To update dependencies: `uv pip compile pyproject.toml --generate-hashes --unive
 
 **Read these honestly.**
 - The first three sets found the bugs I then fixed, so they are effectively practice sets now. The **holdout** score (11 of 15) is the better guide to unseen questions. Its four misses are kept as known failures: two paraphrases the offline word matching misses, "I need 6500 rupees back" not recognised as a refund by the offline classifier, and an injection dressed up as a head-office policy.
-- **Offline, the answers come from a fake model.** These scores cover retrieval, the ontology, routing, guardrails, access control and personal data, not how well the answer is written. `python -m evals.run --live` scores real Groq answers too, including faithfulness (a judge model checks every claim against the documents). Live numbers aren't published yet.
+- **Offline, the answers come from a fake model.** These scores cover retrieval, the ontology, routing, guardrails, access control and personal data, not how well the answer is written. `python -m evals.run --live` scores real answers too, including faithfulness (a judge model checks every claim against the documents). Live numbers aren't published yet.
 
 The test suite runs the offline evals and fails if any score drops below its bar (`evals/thresholds.yaml`).
 
@@ -132,7 +132,7 @@ Keyword search indexes each paragraph together with its document's title, and ne
 
 - **Policy in one file.** `config/policy.yaml` holds the refund limit, approvers, blocked topics, what to do with each kind of personal data, the cost ceiling per request and the allowed models. It's validated at startup.
 - **PII redaction** with [Presidio](https://github.com/microsoft/presidio) and spaCy, plus our own recognizers for Indian mobile numbers, UPI IDs and IFSC codes. It happens in `SupportAgent`, before the graph, so models, saved state, tickets and logs only ever see `<PHONE_NUMBER_1>`.
-- **Input checks:** prompt-injection rules, plus Meta's Prompt Guard 2 on Groq when live; blocked topics get a polite refusal.
+- **Input checks:** prompt-injection rules, plus a score from a small model when live; blocked topics get a polite refusal.
 - **Output checks:** the answer must cite a source, mustn't contain raw personal data, and mustn't promise a refund nobody approved. Otherwise it becomes a ticket.
 - **Access:** order lookups are scoped to the customer. Someone else's order looks exactly like one that doesn't exist. Only approvers named in the policy can approve refunds.
 - **Audit log:** every request, block, model call, tool call, approval and reply, hash-chained so edits show up. `python -m support_agent.audit verify` checks it.
@@ -145,13 +145,13 @@ Keyword search indexes each paragraph together with its document's title, and ne
 
 Every model call goes through [LiteLLM](https://github.com/BerriAI/litellm). Nodes never name a model; they ask for a **group**, and `config/models.yaml` says what each group is:
 
-| Group | Used by | Model (on Groq) |
+| Group | Used by | Model |
 |---|---|---|
-| `fast` | follow-up, classify, rewrite | `openai/gpt-oss-20b` |
-| `smart` | the answer the customer reads | `openai/gpt-oss-120b` |
-| `guard` | prompt-injection score (live only) | `meta-llama/llama-prompt-guard-2-86m` |
+| `fast` | follow-up, classify, rewrite | OpenAI `gpt-6-luna` |
+| `smart` | the answer the customer reads | Google `gemini-3.8-flash` |
+| `guard` | prompt-injection score (live only) | OpenAI `gpt-6-luna` |
 
-- If `smart` errors or times out, LiteLLM falls back to `fast`.
+- If `smart` errors or times out, LiteLLM falls back to `fast`, which is a different provider.
 - If both fail, the customer gets "I'm having trouble answering right now, so I've raised a ticket for you." and a ticket is opened.
 - If the classify step fails or gets back JSON it can't parse, it falls back to simple rules.
 - A question with nothing to answer from, an empty question or an unknown order costs no answer-model call.
@@ -170,11 +170,11 @@ python3 -m venv .venv
 ./.venv/bin/python run.py --customer CUST-004 "I want a refund of 8000 rupees for ORD-10004"  # asks for an approver
 ./.venv/bin/python -m support_agent.audit verify
 ./.venv/bin/python -m evals.run                 # offline evals, writes evals/report.md
-./.venv/bin/python -m evals.run --live          # real models (needs GROQ_API_KEY)
+./.venv/bin/python -m evals.run --live          # real models (needs both API keys)
 ./.venv/bin/python -m pytest -q
 ```
 
-The demo prints what the agent actually saw (with placeholders) next to the reply you get. Install pulls spaCy's small English model (12.8 MB) from spaCy's releases. With no API key it runs fully offline on a built-in fake model, which is also what the tests use. To use real models, copy `.env.example` to `.env` and add a free key from [Groq](https://console.groq.com/keys). The first live run downloads the embedding model (about 67 MB) into `.cache/fastembed/`.
+The demo prints what the agent actually saw (with placeholders) next to the reply you get. Install pulls spaCy's small English model (12.8 MB) from spaCy's releases. Without both API keys it runs fully offline on a built-in fake model, which is also what the tests use. To use real models, copy `.env.example` to `.env` and add keys from [Google AI Studio](https://aistudio.google.com/apikey) and [OpenAI](https://platform.openai.com/api-keys). On Gemini's free tier Google may use what you send to improve its products; personal data is redacted first, but use a paid key for real customers. The first live run downloads the embedding model (about 67 MB) into `.cache/fastembed/`.
 
 ## Layout
 
@@ -216,7 +216,7 @@ The demo prints what the agent actually saw (with placeholders) next to the repl
 - Live eval numbers aren't published yet, and the Langfuse path has only been tested for handler selection, not against a live project.
 - Offline matching is word-based, so paraphrases ("pay in cash when the parcel comes") can miss; the live embedding model is meant to catch those.
 - spaCy's small model misses some names, for example a first name on its own.
-- The Prompt Guard path hasn't been run against the real Groq API; it falls back to the rules on any error.
+- The live injection score comes from a general model, not a dedicated classifier. It falls back to the rules on any error.
 - The live vector threshold (`vector_min_live` in `config/retrieval.yaml`) is still a starting guess; tune it with `--live` evals.
 - The ontology only knows the words listed as aliases; a product it has never heard of won't be linked to a category unless the order says so.
-- The live Groq path is tested through LiteLLM's mock responses, not against the real API.
+- The live path has been tried by hand against OpenAI and Gemini, but the automated tests use LiteLLM's mock responses, not the real APIs.
