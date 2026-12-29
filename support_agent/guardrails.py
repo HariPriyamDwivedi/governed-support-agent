@@ -91,6 +91,22 @@ def says_dont_know(answer: str, chunks: list[dict]) -> bool:
     return bool(_DONT_KNOW.match(answer)) and not any(c["source"] in answer for c in chunks)
 
 
+# "[shipping.md via rule -covers-> thing]", "[order ORD-10004]", "(source: shipping.md)".
+_TAG = r"(?:\[[^\[\]]*(?:\.md\b|\border ORD-?\d+)[^\[\]]*\]|\([^()]*\.md\b[^()]*\)|\(source: [^()]*\))"
+_TAGS = rf"{_TAG}(?:[ \t]*[,;]?[ \t]*{_TAG})*"
+_TAGS_AT_LINE_START = re.compile(rf"^{_TAGS}[ \t]*", re.I | re.M)
+_TAGS_IN_TEXT = re.compile(rf"[ \t]*{_TAGS}", re.I)
+_FILE_NAME = re.compile(r"\b(\w+)\.md\b")
+
+
+def without_sources(answer: str) -> str:
+    """The answer as a customer should read it. The tags are for us: the source
+    check, evals and traces use them, so remove them only on the way out."""
+    text = _TAGS_IN_TEXT.sub("", _TAGS_AT_LINE_START.sub("", answer))
+    text = _FILE_NAME.sub(lambda m: m.group(1).replace("_", " "), text)  # named in a sentence
+    return re.sub(r"[ \t]+$", "", text, flags=re.M).strip()
+
+
 @dataclass
 class AnswerCheck:
     ok: bool

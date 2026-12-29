@@ -29,6 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from support_agent.agent import NotWaiting, Reply, SupportAgent
 from support_agent.auth import Identity, InvalidToken, load_secret, verify
 from support_agent.graph import ROOT, make_checkpointer, vector_retriever
+from support_agent.guardrails import without_sources
 from support_agent.models import is_offline
 from support_agent.policy import POLICY_PATH, get_policy
 from support_agent.ratelimit import WINDOW_SECONDS, RateLimiter
@@ -148,7 +149,7 @@ def create_app(agent: Optional[SupportAgent] = None, secret: Optional[str] = Non
 
     def respond(thread_id: str, reply: Reply) -> ChatResponse:
         return ChatResponse(
-            thread_id=thread_id, reply=reply.text, status=reply.status, ticket_id=reply.ticket_id,
+            thread_id=thread_id, reply=without_sources(reply.text), status=reply.status, ticket_id=reply.ticket_id,
             refund_request_id=reply.refund_request_id, trace_id=reply.trace_id,
         )
 
