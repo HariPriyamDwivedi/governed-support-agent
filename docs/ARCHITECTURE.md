@@ -20,7 +20,7 @@ A LangGraph graph answers customer-support questions for a fictional store, usin
                        │ redacted question, customer_id               │ final → restore PII
                        ▼                                              │
 ┌──────────────────────────────── graph.py (LangGraph) ─────────────────────────────────┐
-│ guard_input ─blocked─► finalize      (injection rules + Prompt Guard; blocked topics) │
+│ guard_input ─blocked─► finalize      (injection rules + model score; blocked topics) │
 │ follow_up (fast; only when there are earlier turns) ─► then:                          │
 │ classify ─► lookup ─► retrieve ─► grade ─good─► generate ─► guard_output ─► approval  │
 │   (fast)    │ tool       │  ▲        │ weak       (smart)     │       (interrupt)     │
@@ -30,8 +30,8 @@ A LangGraph graph answers customer-support questions for a fictional store, usin
 │                    vector  ─┴► fuse (RRF) ─┐                  request_refund         │
 │                    ontology ───────────────┴► chunks: ontology first, then search    │
 └───────────────────────────────────────────────────────────────────────────────────────┘
-   models.py: group → LiteLLM Router (fast = groq/openai/gpt-oss-20b,
-              smart = groq/openai/gpt-oss-120b, smart falls back to fast) or OfflineChatModel
+   models.py: group → LiteLLM Router (fast = openai/gpt-6-luna,
+              smart = gemini/gemini-3.8-flash, smart falls back to fast) or OfflineChatModel
    store.py: SQLite (orders loaded from data/orders.json, scoped by customer_id; tickets; refund_requests)
    checkpointer: SqliteSaver (data/checkpoints.sqlite), so a paused approval survives a restart
    config/policy.yaml: limits, approvers, blocked topics, PII actions, cost ceiling, allowed models
@@ -62,7 +62,7 @@ A LangGraph graph answers customer-support questions for a fictional store, usin
 Question from customer CUST-003: "Can I return the vegetables from ORD-10003? Call me on 9876543210." (ORD-10003: a Gold customer in a tier-2 city, express delivery, paid by UPI, vegetables and milk.)
 
 0. **SupportAgent.ask**: Presidio finds the phone number. The question becomes "… Call me on <PHONE_NUMBER_1>.", and the mapping stays in memory. An audit `request` line records `{"PHONE_NUMBER": 1}`, never the number. A card number would stop everything here with a safety message.
-0. **guard_input**: injection score from rules (and Prompt Guard when live) is under 0.5, and no blocked topic, so it carries on.
+0. **guard_input**: injection score from rules (and a small model when live) is under 0.5, and no blocked topic, so it carries on.
 0. **follow_up**: this is the first question, so it passes through with no model call. Later in a conversation, the fast model fills in what "it" means.
 1. **classify** (`fast`): intent `other`, order id `ORD-10003`, no refund amount. It falls back to rules if the JSON can't be parsed.
 2. **lookup** (tool): `lookup_order("ORD-10003", "CUST-003")` returns the order. An unknown id, or one belonging to another customer, sets `order_missing`. The two cases look the same.
@@ -111,7 +111,7 @@ _Also in retrieve:_ the customer's own order becomes one more context passage, l
 
 **Placeholders, not masking with `****`.** `<PHONE_NUMBER_1>` keeps meaning ("they gave a phone number"), stays the same across turns, and can be put back for the customer. `****` loses all three.
 
-**Injection: rules plus a small classifier, not an LLM judge.** Rules are free, instant and explainable, and catch the common attacks. Prompt Guard 2 (86M parameters) is built for this one job and is far cheaper and faster than asking a big model "is this an attack?". A big-model judge is itself open to injection. The real protection is structural, though: tools aren't chosen by the model, and refunds need a named approver whatever the text says.
+**Injection: rules first, plus a score from a small model.** Rules are free, instant and explainable, and catch the common attacks. Live, `gpt-6-luna` also scores the message, which catches new wordings the rules miss, such as an attack dressed up as a head-office policy. A general model can itself be tricked, so the higher of the two scores wins: it can add a block, never remove one. Cost: one more small call per message, and a harmless message could be blocked. The real protection is structural, though: tools aren't chosen by the model, and refunds need a named approver whatever the text says.
 
 **Output checks in code.** Citation, leaked-PII and refund-promise checks are regex and set lookups: cheap and certain. Cost: "names a source" isn't "the source supports this claim". That needs evals (step 4).
 
@@ -157,7 +157,7 @@ _Also in retrieve:_ the customer's own order becomes one more context passage, l
 
 - The service issues its own demo tokens; a real deployment verifies its identity provider's.
 - One process only (see above). Nobody is notified when a refund is waiting or decided.
-- spaCy's small model misses some names (a first name on its own). Prompt Guard hasn't been run against the real Groq API.
+- spaCy's small model misses some names (a first name on its own).
 - The audit chain detects edits, not a full rewrite; production needs append-only storage.
 - `vector_min_live` (0.70) is a starting guess for bge-small. It needs tuning on an eval set.
 - The ontology only knows its listed aliases. A product it has never heard of isn't linked to a category unless the order says so.

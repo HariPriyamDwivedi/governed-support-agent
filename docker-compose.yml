@@ -1,5 +1,5 @@
 # docker compose up --build
-# Works with no .env (offline fake model). Add GROQ_API_KEY to .env to go live.
+# Works with no .env (offline fake model). Add OPENAI_API_KEY and GOOGLE_API_KEY to .env to go live.
 services:
   api:
     build: .

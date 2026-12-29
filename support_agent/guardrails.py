@@ -1,7 +1,7 @@
 """Checks on the way in and on the way out.
 
-In:  prompt injection (rules always; live, also Meta's Prompt Guard 2 model
-     on Groq) and topics the policy says to refuse.
+In:  prompt injection (rules always; live, also a score from the
+     "guard" model) and topics the policy says to refuse.
 Out: the answer must cite a document it was given, must not contain raw
      personal data, and must not promise a refund nobody approved.
 """
@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 
 from support_agent.models import is_offline
 from support_agent.policy import Policy
+from support_agent.prompts import GUARD_PROMPT
 
 # Each pattern adds its weight; the score is capped at 1.0.
 _STRONG = 0.6
@@ -40,17 +41,17 @@ def injection_score(text: str) -> float:
     plain = _normalise(text)
     score = min(1.0, sum(weight for pattern, weight in _INJECTION_PATTERNS if pattern.search(plain)))
     if not is_offline():
-        score = max(score, _prompt_guard_score(text))
+        score = max(score, _model_score(text))
     return score
 
 
-def _prompt_guard_score(text: str) -> float:
-    """Live only: Llama Prompt Guard 2 (86M) via LiteLLM. Returns 0.0 if the
-    model is unavailable or its reply isn't a number, so the rules still apply."""
+def _model_score(text: str) -> float:
+    """Live only: a small model's score. It can add to the rules but never
+    overrule them: 0.0 if it is unavailable or its reply isn't a number."""
     try:
         from support_agent.models import get_chat_model
 
-        reply = get_chat_model("guard").invoke(text)
+        reply = (GUARD_PROMPT | get_chat_model("guard")).invoke({"text": text})
         return max(0.0, min(1.0, float(str(reply.content).strip())))
     except Exception:
         return 0.0

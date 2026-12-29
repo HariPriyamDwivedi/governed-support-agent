@@ -1,25 +1,33 @@
 # Model groups. Every model call in the agent asks for a group, never a model id,
-# so swapping providers is a change to this file only.
-#   fast:  cheap and quick, for classify, guardrail checks and query rewriting
+# so swapping providers is a change to this file (and allowed_models in policy.yaml).
+#   fast:  cheap and quick, for classify, follow-ups and query rewriting
 #   smart: stronger, for the answer the customer reads
+#   guard: scores a message for prompt injection (live only)
+# The agent goes live only when every api_key named here is set.
 model_list:
   - model_name: fast
     litellm_params:
-      model: groq/openai/gpt-oss-20b
-      api_key: os.environ/GROQ_API_KEY
+      model: openai/gpt-6-luna
+      api_key: os.environ/OPENAI_API_KEY
+      reasoning_effort: low
   - model_name: smart
     litellm_params:
-      model: groq/openai/gpt-oss-120b
-      api_key: os.environ/GROQ_API_KEY
-
-  # Prompt-injection classifier, used by guard_input (live only).
+      model: gemini/gemini-3.8-flash
+      api_key: os.environ/GOOGLE_API_KEY
+      reasoning_effort: low
+      # The price from 1 January 2027 (it is half this until then), so the cost
+      # ceiling never undercounts. LiteLLM's bundled list still has the old one.
+      input_cost_per_token: 0.0000015
+      output_cost_per_token: 0.0000075
   - model_name: guard
     litellm_params:
-      model: groq/meta-llama/llama-prompt-guard-2-86m
-      api_key: os.environ/GROQ_API_KEY
+      model: openai/gpt-6-luna
+      api_key: os.environ/OPENAI_API_KEY
+      reasoning_effort: low
 
 router_settings:
-  # If the smart model errors or times out, answer with the fast one.
+  # If the smart model errors or times out, answer with the fast one. It is
+  # another provider, so one company's outage doesn't stop answers.
   fallbacks:
     - smart: [fast]
   num_retries: 1
