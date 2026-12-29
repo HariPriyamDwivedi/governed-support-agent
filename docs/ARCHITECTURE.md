@@ -43,6 +43,9 @@ A LangGraph graph answers customer-support questions for a fictional store, usin
 | File | Job |
 |---|---|
 | `api.py` | `create_app()`: `/chat`, `/approvals/{thread_id}`, `/health`; errors without details |
+| `portal.py`, `accounts.py` | The web app's routes and its files; demo sign-in |
+| `desk.py`, `files.py` | `Desk`: messages, files and cases, in Postgres or SQLite; what a file is, cleaning photos, reading PDFs |
+| `frontend/` | The web app: sign-in, customer chat, manager's queue |
 | `auth.py`, `ratelimit.py` | HMAC tokens `issue()` / `verify()`; sliding-window `RateLimiter` |
 | `agent.py` | `SupportAgent`: redact → graph → restore; audit events; budget stop; one request at a time per conversation |
 | `pii.py` | `Redactor` (Presidio, spaCy `en_core_web_sm`, Indian + custom recognizers), `restore()` |
@@ -174,6 +177,14 @@ _Also in retrieve:_ the customer's own order becomes one more context passage, l
 **A lockfile with hashes, and CI builds the image.** `requirements.lock` pins every package, including the indirect ones, and pip refuses a file whose hash differs. CI builds the same image from it and runs a real refund through the running container, because static checks can't tell whether it starts. GitHub Actions are pinned to commits, since a tag can be moved.
 
 **Reviewed exceptions, not a muted audit.** The first audit found 14 entries in ChromaDB, orjson and Pillow, none with a fix released. Each was checked: ChromaDB's are in its HTTP server, which never runs here; nothing in a request calls orjson; Pillow's is in an image feature. They're ignored one by one, by id and with the reason, so a new advisory still fails the build.
+
+**Photos go to people, not to a vision model.** A model could describe the damage, and that would save staff time. But everything else here rests on models never seeing raw personal data, and a photo can show a face, an address label or a bank card. So a photo opens a ticket, or joins the refund that is waiting. The step up is a local model that blurs faces and text first, or a provider agreement that allows raw images.
+
+**One list of cases, not separate refunds and tickets.** Both mean "a person must do something", so a manager has one queue. The graph's saved state still decides whether a refund is waiting; a case only shows it.
+
+**React and TypeScript, built to plain files.** The service serves them itself, so there is one address, no cross-site rules to open up and no second server. The page asks for news every four seconds instead of holding a WebSocket open: simpler, and quick enough for people.
+
+**The token lives in the browser tab.** `sessionStorage` lets a customer and a manager be signed in side by side, which suits a demo. A real site would use an HttpOnly cookie from its own login, which page scripts can't read. A strict content policy blocks other sites' scripts meanwhile.
 
 ## Known limits
 

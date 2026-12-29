@@ -168,3 +168,33 @@ def test_vector_search_uses_its_index_once_there_are_many_documents(postgres):
         db.execute(f"ANALYZE {store.table}")
         query = str(HashingEmbeddings().embed_query("express shipping"))
         assert index_used(db, store.search_sql, query, query, 3) == {f"{store.table}_embedding_idx"}
+
+
+@needs_postgres
+def test_the_web_apps_chats_files_and_cases_work_in_postgres(postgres, monkeypatch, tmp_path):
+    from tests.test_portal import photo
+
+    monkeypatch.setenv("SUPPORT_AGENT_FILES", str(tmp_path / "uploads"))
+    app, kabir, asha = service(), auth("CUST-004"), auth("mgr-asha", "approver")
+
+    def ask(question):
+        file_id = app.post("/files", content=photo(), headers=kabir).json()["file_id"]
+        return app.post("/chat", json={"question": question, "files": [file_id]}, headers=kabir).json(), file_id
+
+    refund, _ = ask("I want a refund of 8000 rupees for ORD-10004")
+    ticket, file_id = ask("The bedsheet from ORD-10008 arrived damaged")
+    waiting = {c["kind"]: c for c in app.get("/cases", headers=asha).json()}
+    assert waiting["refund"]["amount"] == 8000 and waiting["ticket"]["ref"] == ticket["ticket_id"]
+    assert app.get(f"/files/{file_id}", headers=asha).status_code == 200
+
+    app.post(f"/approvals/{refund['thread_id']}", json={"decision": "approve"}, headers=asha)
+    url = f"/cases/{waiting['ticket']['case_id']}/reply"
+    assert [app.post(url, json={"message": "Sorted."}, headers=asha).status_code for _ in range(2)] == [200, 409]
+
+    restarted = service()
+    assert restarted.get("/cases", headers=asha).json() == []
+    assert {c["status"] for c in restarted.get("/cases?status=closed", headers=asha).json()} == {"approved", "answered"}
+    chats = restarted.get("/conversations", headers=kabir).json()
+    assert [c["waiting"] for c in chats] == [False, False]
+    said = restarted.get(f"/chat/{ticket['thread_id']}/messages", headers=kabir).json()
+    assert [m["role"] for m in said] == ["customer", "agent", "staff"] and said[0]["files"][0]["file_id"] == file_id

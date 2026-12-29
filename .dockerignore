@@ -10,5 +10,8 @@
 **/*.sqlite*
 **/__pycache__
 tests
+data/uploads
+**/node_modules
+frontend/dist
 evals
 docs

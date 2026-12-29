@@ -31,5 +31,20 @@ sql() { docker compose exec -T postgres psql -U support -tAc "$1"; }
 expect "the conversation is in Postgres" CUST-004 "$(sql "SELECT customer_id FROM threads WHERE thread_id = '$thread'")"
 [ "$(sql "SELECT count(*) > 0 FROM checkpoints WHERE thread_id = '$thread'")" = t ] && echo "ok: its steps are too" || { echo "FAIL: no steps in Postgres"; exit 1; }
 [ "$(sql "SELECT count(*) > 0 FROM pg_indexes WHERE indexdef LIKE '%USING hnsw%'")" = t ] && echo "ok: policies are searched in Postgres" || { echo "FAIL: no vector index"; exit 1; }
+expect "the web app is served" 200 "$(code $url/)"
+signed_in=$(call $url/login -d '{"username":"meera","password":"demo-meera"}' | field token)
+expect "a demo customer can sign in" "Meera Iyer" "$(call $url/me -H "Authorization: Bearer $signed_in" | field name)"
+photo=$(mktemp)
+docker compose exec -T api python -c "
+import io, sys
+from PIL import Image
+out = io.BytesIO(); Image.new('RGB', (40, 40), 'red').save(out, 'JPEG'); sys.stdout.buffer.write(out.getvalue())" > "$photo"
+file=$(curl -sS --fail-with-body $url/files -H "Authorization: Bearer $signed_in" --data-binary @"$photo" | field file_id)
+rm -f "$photo"
+ticket=$(call $url/chat -H "Authorization: Bearer $signed_in" \
+  -d "{\"question\":\"The vegetables from ORD-10003 arrived damaged\",\"files\":[\"$file\"]}" | field ticket_id)
+expect "a photo goes to a person" TKT- "${ticket:0:4}"
+expect "a manager can open it" 200 "$(code $url/files/"$file" -H "Authorization: Bearer $manager")"
+expect "another customer can't" 404 "$(code $url/files/"$file" -H "Authorization: Bearer $customer")"
 expect "runs as a non-root user" 10001 "$(docker compose exec -T api id -u)"
 docker compose exec -T api python -m support_agent.audit verify

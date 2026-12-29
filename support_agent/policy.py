@@ -31,6 +31,15 @@ class SavedAnswerLimits(BaseModel):
     hours: float
 
 
+class UploadLimits(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    max_files: int
+    photo_mb: int
+    document_mb: int
+    video_mb: int
+    keep_days: float
+
+
 class DeliveryAreas(BaseModel):
     model_config = ConfigDict(extra="forbid")
     metro: dict[str, list[str]]  # city -> its other spellings
@@ -60,6 +69,7 @@ class Policy(BaseModel):
     max_cost_usd_per_request: float
     allowed_models: list[str]
     saved_answers: SavedAnswerLimits
+    uploads: UploadLimits
     api: ApiLimits
 
     def is_approver(self, person: str | None) -> bool:

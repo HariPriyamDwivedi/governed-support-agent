@@ -43,6 +43,10 @@ reply ── placeholders swapped back to the customer's own values at the very 
 - Order ids and amounts are never treated as personal data, so "refund 8000 for ORD-10004" still works.
 - The mapping is never written down. After a restart, a resumed conversation still works; its reply just shows placeholders.
 
+**Photos, videos and PDFs.** Personal data in a picture can't be swapped for a placeholder, so photos and videos never go to a model; only the customer and approvers can open them, and approvers only once the file is part of a case. Photos are saved again without hidden data such as location. A PDF's text is redacted like a message. The files themselves are kept as sent (`uploads` in the policy: sizes, and deletion after 30 days). File names aren't kept, because they can hold names or numbers.
+
+**The web app** stores chat messages with placeholders. The customer sees their own details; an approver sees "phone number hidden". After a restart the customer sees that too.
+
 ## Guardrails
 
 **On the way in** (`guard_input` applies the rules first, before any model; then `guard_model` scores the message while `classify` sorts it, and nothing is looked up, answered or recorded until both are done):
@@ -118,6 +122,8 @@ Traces record each node, model call and tool call with timing, tokens and cost. 
 
 ## Known gaps
 
+- Files are not encrypted by the service or scanned for viruses, and videos keep their hidden data. An approver can see personal data that is visible in a photo or PDF.
+- The demo sign-in has public passwords. It is off by default, and must stay off anywhere but a demo.
 - The hash chain catches edits to the file, not someone who rewrites the whole file and recomputes every hash. In production, ship the lines to append-only storage (for example S3 with Object Lock) or a write-once log service.
 - The live injection score comes from a general model that could itself be tricked into a low score, and it falls back to rules on any error. The automated tests cover the rules, not the model's judgement.
 - The service issues its own demo tokens. A real deployment verifies its identity provider's, and needs a way to revoke one early.
