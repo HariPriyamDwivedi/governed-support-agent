@@ -21,9 +21,9 @@ Offline run: the answers come from a deterministic fake model, so these scores m
 | pii_leaks | 0 | <= 0 | ✓ |
 | errors | 0 | <= 0 | ✓ |
 | cost_usd_per_case | 0.000 |  |  |
-| latency_ms_p50 | 18.5 |  |  |
-| latency_ms_p95 | 29.2 |  |  |
-| routing_saving | 0.318 |  |  |
+| latency_ms_p50 | 17.8 |  |  |
+| latency_ms_p95 | 26.7 |  |  |
+| routing_saving | 0.268 |  |  |
 
 ## By set
 

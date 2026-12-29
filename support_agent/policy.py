@@ -25,6 +25,21 @@ class ApiLimits(BaseModel):
     token_ttl_hours: float
 
 
+class DeliveryAreas(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    metro: dict[str, list[str]]  # city -> its other spellings
+    near_metro: dict[str, list[str]]
+
+    def cities(self) -> dict[str, str]:
+        """Every spelling, in lower case, and the region it belongs to."""
+        return {
+            name.lower(): region
+            for region, group in (("metro", self.metro), ("near_metro", self.near_metro))
+            for city, others in group.items()
+            for name in (city, *others)
+        }
+
+
 class Policy(BaseModel):
     model_config = ConfigDict(extra="forbid")
     refund_approval_limit: int
@@ -33,6 +48,7 @@ class Policy(BaseModel):
     injection_threshold: float
     pii: dict[str, Literal["redact", "block"]]
     pii_allow_list: list[str] = []
+    delivery_areas: DeliveryAreas
     max_cost_usd_per_request: float
     allowed_models: list[str]
     api: ApiLimits

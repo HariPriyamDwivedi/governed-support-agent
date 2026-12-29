@@ -49,3 +49,11 @@ def test_kb_keeps_the_facts_tests_rely_on():
 
 def test_kb_has_enough_documents():
     assert len(list(KB.glob("*.md"))) >= 14
+
+
+def test_the_delivery_policy_names_the_same_metro_cities_as_the_config():
+    from support_agent.policy import get_policy
+
+    cities = list(get_policy().delivery_areas.metro)
+    text = (KB / "delivery_regions.md").read_text()
+    assert len(cities) == 8 and all(city in text for city in cities)

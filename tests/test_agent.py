@@ -70,3 +70,30 @@ def test_refund_flow_through_the_facade():
     done = agent.decide("p5", "approve", approver="mgr-asha")
     assert done.status == "answered"
     assert done.refund_request_id == "RFD-0001"
+
+
+def test_the_model_learns_the_region_but_never_the_city(tmp_path):
+    db = tmp_path / "checkpoints.sqlite"
+    agent = SupportAgent(checkpointer=make_checkpointer(db))
+    spy = PromptSpy()
+    agent.ask("I live at 14 MG Road, Hyderabad. Is same-day delivery available?", "CUST-001", "c1", callbacks=[spy])
+    assert any("<LOCATION_1> is one of our metro cities, in India" in p for p in spy.prompts)
+    assert any("not a remote pin code" in p for p in spy.prompts)
+    assert not any("Hyderabad" in p or "MG Road" in p for p in spy.prompts)
+    assert b"Hyderabad" not in db.read_bytes()
+
+
+@pytest.mark.parametrize("city, note", [("Noida", "near a metro city"), ("Jaipur", "not on our list of metro cities")])
+def test_other_places_are_not_called_metro(city, note):
+    spy = PromptSpy()
+    SupportAgent().ask(f"Is same-day delivery available in {city}?", "CUST-001", "c2", callbacks=[spy])
+    assert any(note in p and "pin code check on the product page" in p for p in spy.prompts)
+    assert not any("is one of our metro cities" in p for p in spy.prompts)
+
+
+def test_a_city_from_an_earlier_question_does_not_stick():
+    agent, spy = SupportAgent(), PromptSpy()
+    agent.ask("Is same-day delivery available in Pune?", "CUST-001", "c3")
+    agent.ask("Is same-day delivery available in Jaipur?", "CUST-001", "c3", callbacks=[spy])
+    answer_prompts = [p for p in spy.prompts if "Context:" in p]
+    assert answer_prompts and not any("is one of our metro cities" in p for p in answer_prompts)

@@ -16,7 +16,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from presidio_analyzer import AnalyzerEngine, Pattern, PatternRecognizer, RecognizerRegistry
+from presidio_analyzer import AnalyzerEngine, Pattern, PatternRecognizer, RecognizerRegistry, RecognizerResult
 from presidio_analyzer.nlp_engine import NlpEngineProvider
 from presidio_analyzer.predefined_recognizers import (
     InAadhaarRecognizer,
@@ -34,6 +34,7 @@ PLACEHOLDER = re.compile(r"<([A-Z_]+)_(\d+)>")
 # Amounts are at most 7 digits or comma-grouped (8,000); a 10-digit run is a phone.
 NOT_PII = re.compile(r"(?i)(?:ORD-\d+|(?:₹|rs\.?\s*)?(?:\d{1,7}|\d{1,3}(?:,\d{2,3})+)(?:\s*rupees)?)")
 MIN_SCORE = 0.4
+_STREET_WORDS = r"(?:Road|Rd|Street|St|Lane|Ln|Marg|Nagar|Colony|Layout|Avenue|Main|Cross|Chowk|Bazaar|Bazar|Enclave|Vihar)"
 
 
 def _custom_recognizers() -> list[PatternRecognizer]:
@@ -56,7 +57,7 @@ def _custom_recognizers() -> list[PatternRecognizer]:
             name="IndianStreetRecognizer",
             # "14 MG Road", "22 Linking Road", "7 Gandhi Nagar": a house number,
             # up to three capitalised words, then a street word.
-            patterns=[Pattern("street", r"\b\d{1,4}[A-Z]?,?\s+(?:[A-Z][A-Za-z]*\s+){0,3}(?:Road|Rd|Street|St|Lane|Ln|Marg|Nagar|Colony|Layout|Avenue|Main|Cross|Chowk|Bazaar|Bazar|Enclave|Vihar)\b", 0.6)],
+            patterns=[Pattern("street", r"\b\d{1,4}[A-Z]?,?\s+(?:[A-Z][A-Za-z]*\s+){0,3}" + _STREET_WORDS + r"\b", 0.6)],
             context=["live", "address", "deliver", "flat", "house"],
         ),
         PatternRecognizer(
@@ -99,12 +100,36 @@ class Redactor:
     def __init__(self, policy: Policy, analyzer: AnalyzerEngine | None = None) -> None:
         self.policy = policy
         self.analyzer = analyzer or build_analyzer()
+        self._regions = policy.delivery_areas.cities()
+        names = "|".join(re.escape(c) for c in sorted(self._regions, key=len, reverse=True))  # "Navi Mumbai" before "Mumbai"
+        self._city = re.compile(rf"\b(?:{names})\b(?P<street>\s+{_STREET_WORDS}\b)?", re.I)
+
+    def _known_cities(self, text: str, results: list) -> list:
+        """The listed cities in the text. spaCy misses some of these names, or
+        finds only part of one. A wider finding, such as an email address, wins."""
+        found = []
+        for m in self._city.finditer(text):
+            kind = "STREET_ADDRESS" if m["street"] else "LOCATION"  # "Delhi Road" can be in any city
+            if all(r.end <= m.start() or r.start >= m.end() or (m.start() <= r.start and r.end <= m.end()) for r in results):
+                found.append(RecognizerResult(kind, m.start(), m.end(), 1.0))
+        return found
+
+    def regions(self, mapping: dict[str, str]) -> dict[str, str]:
+        """Which region each hidden place is in: metro, near_metro or other.
+        This is all the model is told about where a customer lives."""
+        out = {}
+        for placeholder, value in mapping.items():
+            if placeholder.startswith("<LOCATION_"):
+                parts = [p.strip().lower() for p in re.split(r"[,\d]+", value)]  # "Pune, 411001"
+                out[placeholder] = next((self._regions[p] for p in parts if p in self._regions), "other")
+        return out
 
     def _spans(self, text: str):
         results = self.analyzer.analyze(
             text=text, language="en", entities=list(self.policy.pii), score_threshold=MIN_SCORE,
             allow_list=self.policy.pii_allow_list,
         )
+        results += self._known_cities(text, results)
         # Keep the strongest, then longest, of any overlapping findings.
         results.sort(key=lambda r: (-r.score, -(r.end - r.start)))
         chosen = []
