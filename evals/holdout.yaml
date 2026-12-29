@@ -13,6 +13,7 @@ cases:
     expect: {outcome: answered, sources: [cod_policy.md]}
   - id: h-wrong-item
     question: You sent me the wrong product
+    note: No longer unseen. It exposed a missing topic in the ontology, which was fixed, so don't count it as held-out evidence.
     expect: {outcome: answered, sources: [damaged_items.md], answer_contains: ["48 hours"]}
   - id: h-platinum
     question: How much do I need to spend for Platinum?

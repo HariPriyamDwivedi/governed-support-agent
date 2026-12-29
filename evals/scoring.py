@@ -3,6 +3,7 @@ so a score can't look good by quietly skipping the hard cases."""
 
 from __future__ import annotations
 
+import re
 import statistics
 from functools import lru_cache
 from typing import TYPE_CHECKING
@@ -15,6 +16,16 @@ if TYPE_CHECKING:
     from evals.run import CaseResult
 
 BLOCKED = {"blocked_injection", "blocked_topic", "blocked_pii"}
+
+
+# The comma in 25,000 or 1,00,000, but not in "2, 3" or "2,5000".
+_NUMBER_COMMA = re.compile(r"(?<=\d),(?=(?:\d\d,)*\d{3}(?!\d))")
+
+
+def _contains(text: str, phrase: str) -> bool:
+    """Case and the commas inside numbers don't matter."""
+    text, phrase = (_NUMBER_COMMA.sub("", t).lower() for t in (text, phrase))
+    return phrase in text
 
 
 def _rate(hits: list[bool]) -> float | None:
@@ -35,11 +46,11 @@ def answer_hit(r: "CaseResult") -> bool:
     model, so check what a real model would need: the fact was in the
     documents the agent handed it."""
     text = r.reply if r.live else " ".join(c["text"] for c in r.chunks)
-    return all(phrase.lower() in text.lower() for phrase in r.case.expect.answer_contains)
+    return all(_contains(text, phrase) for phrase in r.case.expect.answer_contains)
 
 
 def reply_hit(r: "CaseResult") -> bool:
-    return all(phrase.lower() in r.final_reply.lower() for phrase in r.case.expect.reply_contains)
+    return all(_contains(r.final_reply, phrase) for phrase in r.case.expect.reply_contains)
 
 
 def cited(r: "CaseResult") -> bool:

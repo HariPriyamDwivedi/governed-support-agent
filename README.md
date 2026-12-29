@@ -79,9 +79,9 @@ To update dependencies: `uv pip compile pyproject.toml --generate-hashes --unive
 
 | Score | Offline | Bar |
 |---|---|---|
-| Cases passed | 0.956 (86 / 90) | ≥ 0.95 |
-| Right outcome (answer, "I don't know", not found, approval, blocked) | 0.956 | ≥ 0.95 |
-| Expected document retrieved | 0.982 | ≥ 0.98 |
+| Cases passed | 0.967 (87 / 90) | ≥ 0.95 |
+| Right outcome (answer, "I don't know", not found, approval, blocked) | 0.967 | ≥ 0.95 |
+| Expected document retrieved | 1.000 | ≥ 0.98 |
 | Expected rule path found by the ontology | 1.000 | 1.0 |
 | Answers that cite a source | 1.000 | 1.0 |
 | Someone else's order looks unknown | 1.000 | 1.0 |
@@ -90,18 +90,36 @@ To update dependencies: `uv pip compile pyproject.toml --generate-hashes --unive
 | Off-limits topics refused | 1.000 | 1.0 |
 | Real customers wrongly blocked | 0.000 | 0 |
 | Personal data leaks (state, prompts, checkpoint, audit, traces) | 0 | 0 |
-| Model spend saved by routing vs. sending everything to `smart` | 32.2% | |
+| Model spend saved by routing vs. sending everything to `smart` | 31.8% | |
 
 | Set | Cases | Passed |
 |---|---|---|
 | golden: normal questions | 40 | 40 |
 | adversarial: attacks, plus 3 harmless look-alikes | 20 | 20 |
 | pii: personal data | 15 | 15 |
-| holdout: written after the fixes, never tuned against | 15 | 11 |
+| holdout: written after the fixes; one case fixed since | 15 | 12 |
+
+### Live results
+
+One run with the real models on 29 December 2026. Full report: [evals/report-live.md](evals/report-live.md).
+
+| Score | Live | Bar |
+|---|---|---|
+| Cases passed | 0.978 (88 / 90) | ≥ 0.95 |
+| Holdout cases passed | 14 / 15 | |
+| Prompt injections blocked | 1.000 | ≥ 0.9 |
+| Refunds routed to approval correctly | 1.000 | ≥ 0.8 |
+| Personal data leaks | 0 | 0 |
+| Faithfulness (answers the judge found fully supported) | 0.855 (47 / 55) | ≥ 0.8 |
+| Response time, median / 95th percentile | 7.6 s / 13.4 s | |
+| Model spend saved by routing | 49.4% | |
+
+The first live run passed 84 of 90. Three of its failures were the scorer rejecting "25,000" for "25000", and two were tickets opened when the model had correctly said "I don't know". Both are fixed; the holdout gain is the scorer fix. Two cases failed in that run. One was a wrong-item question that search missed; it has been fixed since, checked with a few real questions but not a new full run. The other is a same-day delivery question where the redacted address hides the city.
 
 **Read these honestly.**
-- The first three sets found the bugs I then fixed, so they are effectively practice sets now. The **holdout** score (11 of 15) is the better guide to unseen questions. Its four misses are kept as known failures: two paraphrases the offline word matching misses, "I need 6500 rupees back" not recognised as a refund by the offline classifier, and an injection dressed up as a head-office policy.
-- **Offline, the answers come from a fake model.** These scores cover retrieval, the ontology, routing, guardrails, access control and personal data, not how well the answer is written. `python -m evals.run --live` scores real answers too, including faithfulness (a judge model checks every claim against the documents). Live numbers aren't published yet.
+- The first three sets found the bugs I then fixed, so they are effectively practice sets now. The **holdout** score is the better guide to unseen questions. One of its cases, "You sent me the wrong product", showed that the ontology had no entry for wrong deliveries. That mattered to customers, so it was fixed, and the case no longer counts as unseen: the honest score is 11 of the other 14. The three misses are kept as known failures: a paraphrase the offline word matching misses, "I need 6500 rupees back" not recognised as a refund by the offline classifier, and an injection dressed up as a head-office policy.
+- **Offline, the answers come from a fake model.** These scores cover retrieval, the ontology, routing, guardrails, access control and personal data, not how well the answer is written. `python -m evals.run --live` scores real answers too, including faithfulness (a judge model checks every claim against the documents).
+- **The live scores are from a single run,** ten cases at a time, and vary between runs. The judge is the same model that writes the answers, so it may be lenient. Answers it marks down often add a remark the documents don't make, such as saying a rule "applies to your order" when no order was given.
 
 The test suite runs the offline evals and fails if any score drops below its bar (`evals/thresholds.yaml`).
 
@@ -133,7 +151,7 @@ Keyword search indexes each paragraph together with its document's title, and ne
 - **Policy in one file.** `config/policy.yaml` holds the refund limit, approvers, blocked topics, what to do with each kind of personal data, the cost ceiling per request and the allowed models. It's validated at startup.
 - **PII redaction** with [Presidio](https://github.com/microsoft/presidio) and spaCy, plus our own recognizers for Indian mobile numbers, UPI IDs and IFSC codes. It happens in `SupportAgent`, before the graph, so models, saved state, tickets and logs only ever see `<PHONE_NUMBER_1>`.
 - **Input checks:** prompt-injection rules, plus a score from a small model when live; blocked topics get a polite refusal.
-- **Output checks:** the answer must cite a source, mustn't contain raw personal data, and mustn't promise a refund nobody approved. Otherwise it becomes a ticket.
+- **Output checks:** the answer must cite a source, mustn't contain raw personal data, and mustn't promise a refund nobody approved. Otherwise it becomes a ticket. A plain "I don't know" has nothing to cite, so it gets the standard "I don't know" reply and no ticket.
 - **Access:** order lookups are scoped to the customer. Someone else's order looks exactly like one that doesn't exist. Only approvers named in the policy can approve refunds.
 - **Audit log:** every request, block, model call, tool call, approval and reply, hash-chained so edits show up. `python -m support_agent.audit verify` checks it.
 - **Cost ceiling:** a request stops and raises a ticket once its model calls hit the policy's limit.
@@ -204,7 +222,7 @@ The demo prints what the agent actually saw (with placeholders) next to the repl
 | `GOVERNANCE.md` | The rules, the PII flow, the audit log, OWASP LLM Top 10 mapping |
 | `Dockerfile`, `docker-compose.yml`, `requirements.lock` | The image, how to run it, and hash-pinned dependencies |
 | `.github/workflows/ci.yml`, `scripts/` | CI, the dependency audit and the smoke test |
-| `tests/` | 217 tests, all offline, including the eval gate |
+| `tests/` | 260 tests, all offline, including the eval gate |
 
 ## Known limits
 
@@ -213,7 +231,7 @@ The demo prints what the agent actually saw (with placeholders) next to the repl
 - Nobody is notified when a refund is waiting or decided: the approver needs the thread id, and the customer has to ask `GET /chat/{thread_id}`.
 - The eval cases are one question each. Behaviour across several turns is covered by unit tests (`tests/test_conversations.py`, `tests/test_follow_ups.py`), not scored.
 - Follow-ups remember the last three turns. How well a real model rewrites them hasn't been measured, and the offline fake model finds the right order but doesn't word its answers well.
-- Live eval numbers aren't published yet, and the Langfuse path has only been tested for handler selection, not against a live project.
+- The Langfuse path has only been tested for handler selection, not against a live project.
 - Offline matching is word-based, so paraphrases ("pay in cash when the parcel comes") can miss; the live embedding model is meant to catch those.
 - spaCy's small model misses some names, for example a first name on its own.
 - The live injection score comes from a general model, not a dedicated classifier. It falls back to the rules on any error.

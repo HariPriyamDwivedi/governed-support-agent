@@ -82,6 +82,15 @@ _REFUND_PROMISE = re.compile(
 )
 
 
+_DONT_KNOW = re.compile(r"\s*(?:(?:i['’]m\s+)?sorry,?\s+(?:but\s+)?)?i\s+(?:don['’]t|do not)\s+know\b", re.I)
+
+
+def says_dont_know(answer: str, chunks: list[dict]) -> bool:
+    """The model's own "I don't know": it opens with that and cites nothing.
+    One that goes on to cite a source is a partial answer, and is kept."""
+    return bool(_DONT_KNOW.match(answer)) and not any(c["source"] in answer for c in chunks)
+
+
 @dataclass
 class AnswerCheck:
     ok: bool

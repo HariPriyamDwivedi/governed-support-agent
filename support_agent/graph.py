@@ -39,7 +39,7 @@ from support_agent.offline_model import DONT_KNOW, amounts, asks_for_refund, rul
 from support_agent.prompts import ANSWER_PROMPT, CLASSIFY_PROMPT, FOLLOW_UP_PROMPT, REWRITE_PROMPT
 from support_agent.budget import BudgetExceeded
 from support_agent.embeddings import get_embeddings
-from support_agent.guardrails import blocked_topic, check_answer, injection_score
+from support_agent.guardrails import blocked_topic, check_answer, injection_score, says_dont_know
 from support_agent.models import is_offline
 from support_agent.ontology import Ontology
 from support_agent.retriever import Chunk, KeywordRetriever, fuse, is_grounded, thresholds
@@ -299,6 +299,10 @@ def guard_output(state: SupportState) -> dict:
     answer = state.get("answer", "")
     if answer in CANNED or state.get("order_missing") or state.get("needs_ticket"):
         return {"guard_reasons": []}  # our own fixed messages
+    if says_dont_know(answer, state.get("chunks") or []):
+        # It has nothing to cite, so don't fail it for that. Our fixed wording
+        # replaces the model's, so nothing unchecked reaches the customer.
+        return {"answer": DONT_KNOW, "guard_reasons": []}
     checked = dict(state)
     if after_generate(state) == "approval":
         # This answer is only shown after a named approver says yes (finalize

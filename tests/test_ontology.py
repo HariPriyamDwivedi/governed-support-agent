@@ -84,3 +84,24 @@ def test_a_named_policy_with_no_asked_links_still_shows_its_path(onto):
 def test_tier_questions_bring_in_the_tier_rules(onto):
     hits = onto.policies_for(onto.find_entities("How do I become a Gold member?"))
     assert "tier_upgrade" in [h.policy for h in hits]
+
+
+@pytest.mark.parametrize("complaint", [
+    "My parcel came with the wrong thing inside",
+    "This is not what I ordered",
+    "I received a different item than I ordered",
+    "These are the wrong products!",
+])
+def test_a_wrong_delivery_brings_in_the_claims_rule(onto, complaint):
+    hits = onto.policies_for(onto.find_entities(complaint))
+    assert [h.doc for h in hits] == ["damaged_items.md"]
+    assert hits[0].path == ["wrong_item_claim -covers-> wrong_item"]
+
+
+@pytest.mark.parametrize("other", [
+    "I typed the wrong password",
+    "I gave you the wrong address",
+    "Can I exchange it for a different item?",
+])
+def test_other_kinds_of_wrong_are_not_a_wrong_delivery(onto, other):
+    assert "wrong_item" not in onto.find_entities(other)
