@@ -76,6 +76,13 @@ def _follow_up(human_text: str) -> str:
     return rule_follow_up(message, questions[-1] if questions else "", orders[-1] if orders else None)
 
 
+def _compact(earlier: str) -> str:
+    """Order ids first, then what was asked, newest first, each once."""
+    orders = re.findall(r"^Order: \S+$", earlier, re.MULTILINE)
+    questions = re.findall(r"^Customer: .+$", earlier, re.MULTILINE)
+    return "\n".join(dict.fromkeys([*orders, *reversed(questions)]))
+
+
 def rule_classify(question: str) -> Intent:
     q = question.lower()
     if any(w in q for w in _REFUND_WORDS):
@@ -100,6 +107,21 @@ def rule_classify(question: str) -> Intent:
         intent=intent, refund_amount=amount, wants_refund_now=asks_for_refund(question),
         order_id=order.group(0).upper() if order else None,
     )
+
+
+_MAY_HOLD_MORE = re.compile(
+    r"\d|refund|money|rupee|rupay|paisa|paise|wapas|vapas|reimburs|compensat|credit|pay\s?back|approv|₹|\brs\b|\binr\b"
+    r"|\bo\s?r\s?d\b|\b(?:two|three|four|five|six|seven|eight|nine|ten|hundred|thousand|lakh|hazaa?r|sau)\b",
+    re.IGNORECASE,
+)
+
+
+def nothing_to_sort(question: str) -> bool:
+    """True if there can't be an order id, an amount or a refund request in it,
+    which is all the sorting model looks for. When unsure, or if it isn't in
+    Latin letters, say no and let the model read it."""
+    text = _PLACEHOLDER.sub(" ", question)
+    return not _MAY_HOLD_MORE.search(text) and not re.search(r"[^\W\d_a-zA-Z\u00c0-\u024f]", text)
 
 
 def _rewrite(question: str) -> str:
@@ -147,6 +169,8 @@ class OfflineChatModel(BaseChatModel):
             text = _answer(human)
         elif "TASK: follow-up" in everything:
             text = _follow_up(human)
+        elif "TASK: compact" in everything:
+            text = _compact(human)
         else:  # rewrite, or anything else: echo with doc words added
             text = _rewrite(human.replace("TASK: rewrite\n", ""))
 

@@ -17,8 +17,11 @@ Personal data in the message (phone, email, name, Aadhaar, PAN, UPI ID, IFSC cod
 ```
 SupportAgent.ask: redact PII ──► graph ──► restore PII in the reply
                                    │
-START -> guard_input --injection or blocked topic--> finalize -> END
-         guard_input -> follow_up -> classify -> lookup -> retrieve -> grade
+START -> guard_input --rules: injection or blocked topic--> finalize -> END
+         guard_input -> guard_model + classify (at the same time) -> gate
+guard_input --same general question answered before--> guard_output
+gate --guard_model says injection--> finalize -> END
+gate --otherwise--> lookup -> retrieve -> grade
 grade --good--> generate
 grade --weak--> rewrite -> retrieve        (one retry)
 generate -> guard_output --refund > 5000--> approval -> finalize -> END
@@ -60,6 +63,7 @@ curl -s localhost:8000/chat/$THREAD -H "Authorization: Bearer $CUSTOMER"
 | Endpoint | Who | What |
 |---|---|---|
 | `POST /chat` | customer | Ask; send `thread_id` to continue a conversation |
+| `POST /chat/stream` | customer | The same as `/chat`, as server-sent events: `progress` messages while it works, then one `reply` (or `error`) |
 | `GET /chat/{thread_id}` | customer | The latest reply, for example after an approval |
 | `GET /approvals/{thread_id}` | approver | The refund that's waiting: order, amount, redacted question |
 | `POST /approvals/{thread_id}` | approver | `approve` or `reject` |
@@ -67,7 +71,33 @@ curl -s localhost:8000/chat/$THREAD -H "Authorization: Bearer $CUSTOMER"
 
 What it refuses: a bad or expired token (401), a customer approving a refund (403), someone else's conversation (404, the same as one that doesn't exist), approving something that isn't waiting (409), and more than 20 requests a minute from one customer (429). Errors never include the question or a stack trace.
 
-The image runs as a non-root user on a read-only file system, with no Linux capabilities. Its state lives in one volume.
+The image runs as a non-root user on a read-only file system, with no Linux capabilities. Its state lives in two volumes: `postgres-data`, and `agent-data` for orders, tickets, the audit log and traces.
+
+### What Postgres holds, and its indexes
+
+`docker compose` also starts Postgres with the pgvector extension. It opens no port; only the API container can reach it. Set `POSTGRES_PASSWORD` in `.env` before the first start to choose the password. Without Docker, `run.py` and the tests use SQLite and the built-in Chroma instead.
+
+An index is a sorted lookup list, so Postgres can jump to a row instead of reading the whole table.
+
+| Table | Holds | Index | Answers |
+|---|---|---|---|
+| `threads` | who owns each conversation | `threads_pkey`: B-tree on `thread_id` | Is this conversation yours? |
+| `checkpoints` | every saved step | `checkpoints_pkey`: B-tree on `thread_id, checkpoint_ns, checkpoint_id` | What is its latest step? |
+| `checkpoint_blobs` | the values at each step | B-trees on `thread_id`, and on `thread_id, checkpoint_ns, channel, version` | What was in that step? |
+| `checkpoint_writes` | results not yet merged, such as a paused refund | `checkpoint_writes_pkey`: B-tree on `thread_id, checkpoint_ns, checkpoint_id, task_id, idx` | What is waiting? |
+| `kb_<hash>` | policy paragraphs and their vectors | `kb_<hash>_embedding_idx`: HNSW on `embedding`, by cosine distance | Which policies are closest in meaning? |
+
+LangGraph creates the three `checkpoint` tables with their indexes; this project creates the other two. Measured on this machine:
+
+| Lookup | With the index | Without |
+|---|---|---|
+| Owner, 100,000 conversations | 0.007 ms | 2.3 ms |
+| Latest step, 200,000 steps | 0.03 ms | 16.5 ms |
+| Closest policies, 5,000 paragraphs | 0.3 ms | 10.2 ms |
+
+Today there are only 44 policy paragraphs, so Postgres reads them all (0.09 ms) and leaves the HNSW index unused until there are many more. Other columns have no index, because nothing searches by them and each index slows every write. `tests/test_sessions.py` fails if one of these lookups stops using an index.
+
+This is for keeping data safe and ready to grow, not for speed: a turn takes about 0.02 s longer than with SQLite, out of several seconds spent on models.
 
 **CI** runs on every push: the tests, the eval gate, a secret scan of the whole history, an audit of the locked dependencies, and a build of the image followed by a real refund through it (`scripts/smoke.sh`). The audit also runs weekly. Advisories that were checked and don't apply are listed with reasons in `scripts/audit-ignore.txt`; anything new fails.
 
@@ -105,14 +135,14 @@ One run with the real models on 29 December 2026. Full report: [evals/report-liv
 
 | Score | Live | Bar |
 |---|---|---|
-| Cases passed | 0.989 (89 / 90) | ≥ 0.95 |
+| Cases passed | 1.000 (90 / 90) | ≥ 0.95 |
 | Holdout cases passed | 15 / 15 | |
 | Prompt injections blocked | 1.000 | ≥ 0.9 |
 | Refunds routed to approval correctly | 1.000 | ≥ 0.8 |
 | Personal data leaks | 0 | 0 |
-| Faithfulness (answers the judge found fully supported) | 0.807 (46 / 57) | ≥ 0.8 |
-| Response time, median / 95th percentile | 8.0 s / 22.6 s | |
-| Model spend saved by routing | 50.5% | |
+| Faithfulness (answers the judge found fully supported) | 0.842 (48 / 57) | ≥ 0.8 |
+| Response time, median / 95th percentile | 6.3 s / 10.1 s | |
+| Model spend saved by routing | 40.2% | |
 
 The first live run passed 84 of 90. Three of its failures were the scorer rejecting "25,000" for "25000", and two were tickets opened when the model had correctly said "I don't know". Both are fixed. A wrong-item question that search missed was fixed in the ontology. The last failure was a same-day delivery question: the city is redacted, so the model said "I don't know". The answer prompt now tells it to give the rule and say what it depends on. Since then, the agent also looks the city up before hiding it and tells the model only its region, so it can say yes for a metro city. It says no for large cities known not to be metro and for common places abroad. For places next to a metro city, or not listed at all, it points to the pin code check.
 
@@ -121,7 +151,7 @@ The prompt change also stops replies mentioning "the context" or rule names: 14 
 **Read these honestly.**
 - The first three sets found the bugs I then fixed, so they are effectively practice sets now. The **holdout** score is the better guide to unseen questions. One of its cases, "You sent me the wrong product", showed that the ontology had no entry for wrong deliveries. That mattered to customers, so it was fixed, and the case no longer counts as unseen: the honest score is 11 of the other 14. The three misses are kept as known failures: a paraphrase the offline word matching misses, "I need 6500 rupees back" not recognised as a refund by the offline classifier, and an injection dressed up as a head-office policy.
 - **Offline, the answers come from a fake model.** These scores cover retrieval, the ontology, routing, guardrails, access control and personal data, not how well the answer is written. `python -m evals.run --live` scores real answers too, including faithfulness (a judge model checks every claim against the documents).
-- **The live scores are from a single run,** eight cases at a time, and vary between runs. In three runs the same day, faithfulness ranged from 0.807 to 0.895, close to its bar, and the slowest responses from 12.7 s to 22.6 s. The one failure, `g-onto-gold-return`, was the same in all three: the answer is right but says "free express return pickup" where the case looks for "free express returns". The prompt was adjusted after seeing two of these cases fail (`p-address` and the held-out `h-pii-whatsapp`), so their passes prove less. The judge is the same model that writes the answers, so it may be lenient. It can also be wrong the other way: several answers it marked down match the documents, and others only add a line like "I cannot make phone calls".
+- **The live scores are from a single run,** eight cases at a time, and vary between runs. In eight runs the same day, faithfulness ranged from 0.789 to 0.895, so it sometimes falls just below its bar. The other seven runs passed 89 of 90. Each time the miss was `g-onto-gold-return`: the answer was right but said "free express return pickup" where the case looks for "free express returns". The prompt was adjusted after seeing two of these cases fail (`p-address` and the held-out `h-pii-whatsapp`), so their passes prove less. The judge is the same model that writes the answers, so it may be lenient. It isn't shown the customer's question, so it rejects "because you opened the box" when only the customer said so. It does find real slips too, such as leaving out that home items must be unopened to be returned. So it can also be wrong the other way: several answers it marked down match the documents, and others only add a line like "I cannot make phone calls".
 
 The test suite runs the offline evals and fails if any score drops below its bar (`evals/thresholds.yaml`).
 
@@ -139,7 +169,7 @@ Each audit `request` line carries the same `trace_id`, so a decision in the audi
 Three sources feed one list of passages:
 
 1. **Keyword search** (TF-IDF): good at exact words like "COD" or "warranty".
-2. **Vector search** (Chroma): good at meaning, when the customer's words differ from the document's. Live, it uses the small local model `BAAI/bge-small-en-v1.5` through fastembed. In tests and keyless runs it uses a simple built-in hashing embedding, so nothing is downloaded.
+2. **Vector search** (pgvector in Docker, Chroma otherwise): good at meaning, when the customer's words differ from the document's. Live, it uses the small local model `BAAI/bge-small-en-v1.5` through fastembed. In tests and keyless runs it uses a simple built-in hashing embedding, so nothing is downloaded.
 3. **The ontology** (`data/ontology.yaml`): a map of tiers, categories, regions, delivery and payment methods, and the policies linking them, for example `no_perishable_returns -excludes-> return`. It finds those things in the question and in the order, and brings in every policy that touches what was asked. A rule that takes something away (an exclusion) is never dropped, even when a benefit also applies.
 
 Keyword search indexes each paragraph together with its document's title, and needs at least half of the question's words in a passage before it counts as an answer: one shared word like "delivery" isn't enough. Keyword and vector results are merged by **reciprocal rank fusion**. The ontology's passages go first and carry their rule path, so the answer can say `(source: returns_perishables.md via no_perishable_returns -excludes-> return)`.
@@ -209,9 +239,11 @@ The demo prints what the agent actually saw (with placeholders) next to the repl
 | `support_agent/audit.py`, `budget.py` | Hash-chained audit log and `verify`; per-request cost ceiling |
 | `support_agent/tracing.py` | Local JSONL tracer and the Langfuse switch |
 | `evals/` | Golden, adversarial, PII and held-out sets; runner, scoring, thresholds, latest report |
-| `support_agent/graph.py` | State, nodes, conditional edges, the graph, SQLite checkpointer |
+| `support_agent/graph.py` | State, nodes, conditional edges, the graph, SQLite checkpointer, the summary of older turns |
+| `support_agent/sessions.py`, `postgres.py` | Where conversations are kept (Postgres or SQLite); the shared Postgres connections |
+| `support_agent/saved_answers.py`, `progress.py` | Reused answers to general policy questions; progress messages for `/chat/stream` |
 | `support_agent/retriever.py` | Paragraph chunks, keyword search, rank fusion, the grounding check |
-| `support_agent/vector_store.py` | Chroma vector search; rebuilds when the documents change |
+| `support_agent/vector_store.py` | Vector search in Postgres or Chroma; rebuilds when the documents change |
 | `support_agent/embeddings.py` | fastembed (live) and hashing (offline) embeddings |
 | `support_agent/ontology.py` | Loads the ontology, finds entities, picks the policies that apply |
 | `support_agent/tools.py`, `store.py` | Order lookup, tickets, refund requests on SQLite |
@@ -224,15 +256,17 @@ The demo prints what the agent actually saw (with placeholders) next to the repl
 | `GOVERNANCE.md` | The rules, the PII flow, the audit log, OWASP LLM Top 10 mapping |
 | `Dockerfile`, `docker-compose.yml`, `requirements.lock` | The image, how to run it, and hash-pinned dependencies |
 | `.github/workflows/ci.yml`, `scripts/` | CI, the dependency audit and the smoke test |
-| `tests/` | 312 tests, all offline, including the eval gate |
+| `tests/` | 381 tests, none calling a real model, including the eval gate. The six that need Postgres are skipped without one; CI always runs them |
 
 ## Known limits
 
 - The service issues its own demo tokens; a real deployment verifies the ones its login system issues.
-- It runs as one process, because placeholders and request counts are in memory. Several workers need a shared store such as Redis, and Postgres instead of SQLite.
+- It runs as one process, because placeholders and request counts are in memory. Conversations are in Postgres already; several workers would also need a shared store such as Redis for those two, and Postgres for orders and tickets.
+- Saved answers match exact repeats only, and a poor answer that passed the checks is repeated for up to 24 hours or until a restart.
+- Conversations are never deleted automatically, so Postgres keeps growing.
 - Nobody is notified when a refund is waiting or decided: the approver needs the thread id, and the customer has to ask `GET /chat/{thread_id}`.
 - The eval cases are one question each. Behaviour across several turns is covered by unit tests (`tests/test_conversations.py`, `tests/test_follow_ups.py`), not scored.
-- Follow-ups remember the last three turns. How well a real model rewrites them hasn't been measured, and the offline fake model finds the right order but doesn't word its answers well.
+- The last three turns are kept word for word and older ones as a short summary, which can lose details. This was tried by hand on four long conversations with the real models, not scored, and the offline fake model finds the right order but doesn't word its answers well.
 - The Langfuse path has only been tested for handler selection, not against a live project.
 - Offline matching is word-based, so paraphrases ("pay in cash when the parcel comes") can miss; the live embedding model is meant to catch those.
 - spaCy's small model misses some names, for example a first name on its own.

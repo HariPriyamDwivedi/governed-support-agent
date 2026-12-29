@@ -3,7 +3,8 @@
 # Remove a line once a fixed version is out and locked.
 
 # ChromaDB: all four are in its HTTP server. This project never runs that server;
-# it uses Chroma as an in-process library over its own documents.
+# it uses Chroma as an in-process library over its own documents. Don't add a Chroma
+# server while PYSEC-2026-311 is open (code execution without a login); Docker uses pgvector.
 PYSEC-2026-311
 PYSEC-2026-3813
 PYSEC-2026-3814

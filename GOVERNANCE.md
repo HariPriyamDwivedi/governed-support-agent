@@ -14,6 +14,7 @@ One file, [`config/policy.yaml`](config/policy.yaml), reviewed like code. It is 
 | Prompt-injection score that blocks | `injection_threshold` | 0.5 |
 | Per type of personal data: redact or block | `pii` | card numbers block; everything else is redacted |
 | Listed places; the model sees the region, never the name | `delivery_areas` | 8 metro, 5 near a metro, 21 other cities, 12 countries |
+| Reusing answers to general policy questions; never with an order, refund, place or personal data | `saved_answers` | up to 500, for 24 hours |
 | Most a single request may spend on models | `max_cost_usd_per_request` | $0.02 |
 | Requests per customer per minute, longest question, token lifetime | `api` | 20, 2,000 characters, 24 hours |
 | Models that may be configured at all | `allowed_models` | the OpenAI and Gemini models in `config/models.yaml` |
@@ -37,14 +38,14 @@ graph, models, checkpointer, tickets, audit log ── see placeholders only
 reply ── placeholders swapped back to the customer's own values at the very end
 ```
 
-- Redaction happens before the graph, so there is no code path where a model, a log line or the saved state sees the raw value. A test reads the SQLite checkpoint file byte by byte to check this.
+- Redaction happens before the graph, so there is no code path where a model, a log line or the saved state sees the raw value. Tests read the SQLite checkpoint file and every Postgres session table to check this.
 - The same value gets the same placeholder throughout a conversation, so the model can still say "we'll call you on <PHONE_NUMBER_1>".
 - Order ids and amounts are never treated as personal data, so "refund 8000 for ORD-10004" still works.
 - The mapping is never written down. After a restart, a resumed conversation still works; its reply just shows placeholders.
 
 ## Guardrails
 
-**On the way in** (`guard_input`, the first node):
+**On the way in** (`guard_input` applies the rules first, before any model; then `guard_model` scores the message while `classify` sorts it, and nothing is looked up, answered or recorded until both are done):
 - Prompt injection: rules for the common phrasings ("ignore previous instructions", "you are now…", fake `SYSTEM:` lines, "pretend you are the manager"). When running live, a small OpenAI model scores the text too, and the higher score wins, so it can never overrule the rules.
 - Blocked topics from the policy get a polite refusal and no model call.
 
@@ -63,7 +64,7 @@ A failed check replaces the answer with "I'm not certain about that, so I've rai
 - Big refunds pause the graph (LangGraph `interrupt`). Only someone listed as an approver can approve. Over HTTP anyone else is refused and the refund keeps waiting; in the terminal demo they count as a rejection and are recorded with their id. The refund request stores who approved it.
 - `request_refund` checks the approver against the policy itself, so even a buggy caller can't skip approval.
 - Refunds of ₹5,000 or less are recorded for support staff to review, never announced as paid. The same request is recorded once. One order's refunds can't pass what was paid, and those without an approver can't add up past the limit, so splitting a big refund doesn't avoid the manager.
-- Earlier turns can fill in which order "it" means, never an amount of money or a request for a refund: those must be in the customer's current message.
+- Earlier turns can fill in which order "it" means, never an amount of money or a request for a refund: those must be in the customer's current message. The same goes for the summary of older turns, which only ever helps to reword a follow-up; the model that writes answers never sees it.
 - Tools are called by graph nodes on clear triggers, never chosen by the model.
 
 ## The audit log
@@ -73,7 +74,9 @@ Every request leaves lines in `.audit/audit.jsonl` (or `$SUPPORT_AGENT_AUDIT`):
 | Event | What it records |
 |---|---|
 | `request` | customer id, question length, personal data found (types and counts only) |
+| `saved_answer` | nothing more: this reply reused an earlier answer and made no model call |
 | `blocked` | why: `pii:CREDIT_CARD`, `prompt_injection`, `topic:medical`, `budget` |
+| `compaction` | how many older turns were summarised; its model call has its own `model_call` line |
 | `guardrail` | which output checks failed |
 | `model_call` | group, model, tokens, cost |
 | `tool` | ticket or refund request id, approver |
@@ -99,9 +102,9 @@ It prints `OK` or the first line where the chain breaks.
 | LLM05 Improper output handling | Output checks before anything is shown; the reply is plain text, never run or rendered as HTML | — |
 | LLM06 Excessive agency | Three narrow tools; the graph decides when they run; refund limit and approver checked inside the tool | — |
 | LLM07 System prompt leakage | Injection rules catch "show your system prompt"; prompts hold no secrets or keys | A clever paraphrase could still get the model to describe its instructions |
-| LLM08 Vector and embedding weaknesses | One Chroma collection per version of the knowledge base; only our documents are indexed | — |
-| LLM09 Misinformation | Answers must cite a given source; weak retrieval means "I don't know"; rule paths explain each answer; 90 eval cases score retrieval, rule paths and "I don't know" on every test run; `--live` adds a faithfulness judge | The citation check is still "names a source"; faithfulness is only measured live (0.807 in the latest run, 0.895 at best), by the same model that writes the answers |
-| LLM10 Unbounded consumption | Per-request cost ceiling; a request limit per customer; a question length limit; one rewrite at most; timeouts and one retry per model call | The rate limit is per process and there's no daily spending cap |
+| LLM08 Vector and embedding weaknesses | One table (pgvector) or collection (Chroma) per version of the knowledge base; only our documents are indexed; the database has no open port | No Chroma server: PYSEC-2026-311 lets anyone who can reach one run code, and has no fix |
+| LLM09 Misinformation | Answers must cite a given source; weak retrieval means "I don't know"; rule paths explain each answer; 90 eval cases score retrieval, rule paths and "I don't know" on every test run; `--live` adds a faithfulness judge | The citation check is still "names a source"; faithfulness is only measured live (0.807 in the latest run; between 0.789 and 0.895 over five runs, against a 0.8 bar), by the same model that writes the answers |
+| LLM10 Unbounded consumption | Per-request cost ceiling; a request limit per customer; a question length limit; one rewrite at most; timeouts on every model call (8 seconds for the answer, then the backup model takes over) and at most one retry | The rate limit is per process and there's no daily spending cap |
 
 ## Traces
 

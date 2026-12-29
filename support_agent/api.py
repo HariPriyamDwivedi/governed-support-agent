@@ -3,6 +3,7 @@
     uvicorn --factory support_agent.api:create_app
 
     POST /chat                    ask a question            (customer token)
+    POST /chat/stream             the same, with progress messages while it works
     GET  /chat/{thread_id}        the latest reply          (customer token)
     GET  /approvals/{thread_id}   what is waiting           (approver token)
     POST /approvals/{thread_id}   approve or reject it      (approver token)
@@ -13,27 +14,29 @@ one worker: placeholders and rate limits live in this process's memory.
 """
 
 import hashlib
+import json
 import logging
-import os
+import queue
+import threading
 import uuid
 from contextlib import asynccontextmanager
-from pathlib import Path
-from typing import Annotated, Callable, Literal, Optional, TypeVar
+from typing import Annotated, Callable, Iterator, Literal, Optional, TypeVar
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
 
+from support_agent import postgres, sessions
 from support_agent.agent import NotWaiting, Reply, SupportAgent
 from support_agent.auth import Identity, InvalidToken, load_secret, verify
-from support_agent.graph import ROOT, make_checkpointer, vector_retriever
+from support_agent.graph import vector_retriever
 from support_agent.guardrails import without_sources
 from support_agent.models import is_offline
 from support_agent.policy import POLICY_PATH, get_policy
+from support_agent.progress import Progress
 from support_agent.ratelimit import WINDOW_SECONDS, RateLimiter
-from support_agent.store import get_store
 from support_agent.tracing import flush, langfuse_enabled
 
 # No `from __future__ import annotations` here: FastAPI has to evaluate the
@@ -88,8 +91,7 @@ class InternalError(Exception):
 
 def _default_agent() -> SupportAgent:
     vector_retriever()  # build the index now, not during the first request
-    path = os.environ.get("SUPPORT_AGENT_CHECKPOINTS") or ROOT / "data" / "checkpoints.sqlite"
-    return SupportAgent(checkpointer=make_checkpointer(Path(path)))
+    return SupportAgent(checkpointer=sessions.open_checkpointer())
 
 
 def create_app(agent: Optional[SupportAgent] = None, secret: Optional[str] = None) -> FastAPI:
@@ -105,7 +107,9 @@ def create_app(agent: Optional[SupportAgent] = None, secret: Optional[str] = Non
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         yield
+        agent.close()  # finish summaries before the connections go
         flush()
+        postgres.close()
 
     app = FastAPI(title="Governed support agent", lifespan=lifespan)
     bearer = HTTPBearer(auto_error=False)
@@ -144,7 +148,7 @@ def create_app(agent: Optional[SupportAgent] = None, secret: Optional[str] = Non
 
     def own_thread(thread_id: str, customer_id: str) -> None:
         """Someone else's conversation looks exactly like one that doesn't exist."""
-        if get_store().thread_owner(thread_id) != customer_id:
+        if sessions.open_threads().thread_owner(thread_id) != customer_id:
             raise HTTPException(404, "no such conversation")
 
     def respond(thread_id: str, reply: Reply) -> ChatResponse:
@@ -175,21 +179,55 @@ def create_app(agent: Optional[SupportAgent] = None, secret: Optional[str] = Non
             "tracing": "langfuse" if langfuse_enabled() else "local",
         }
 
-    @app.post("/chat")
-    def chat(body: ChatRequest, customer_id: Customer) -> ChatResponse:
+    def admit(customer_id: str) -> None:
         if not limiter.allow(customer_id):
             raise HTTPException(429, "too many requests, try again in a minute", {"Retry-After": str(WINDOW_SECONDS)})
 
+    def open_thread(body: ChatRequest, customer_id: str) -> str:
+        if body.thread_id:
+            own_thread(body.thread_id, customer_id)
+            return body.thread_id
+        thread_id = uuid.uuid4().hex
+        sessions.open_threads().add_thread(thread_id, customer_id)
+        return thread_id
+
+    @app.post("/chat")
+    def chat(body: ChatRequest, customer_id: Customer) -> ChatResponse:
+        admit(customer_id)
+
         def run(trace_id: str) -> ChatResponse:
-            if body.thread_id:
-                thread_id = body.thread_id
-                own_thread(thread_id, customer_id)
-            else:
-                thread_id = uuid.uuid4().hex
-                get_store().add_thread(thread_id, customer_id)
+            thread_id = open_thread(body, customer_id)
             return respond(thread_id, agent.ask(body.question, customer_id, thread_id, trace_id=trace_id))
 
         return guarded(run)
+
+    @app.post("/chat/stream", response_class=StreamingResponse)
+    def chat_stream(body: ChatRequest, customer_id: Customer) -> StreamingResponse:
+        """Server-sent events: "progress" while it works, then one "reply" (the
+        same as /chat) or one "error"."""
+        admit(customer_id)
+        thread_id = guarded(lambda _: open_thread(body, customer_id))  # refuse before the stream starts
+        events: queue.Queue = queue.Queue()
+
+        def work() -> None:
+            def run(trace_id: str) -> ChatResponse:
+                tell = Progress(lambda message: events.put(("progress", {"message": message})))
+                return respond(thread_id, agent.ask(body.question, customer_id, thread_id, [tell], trace_id=trace_id))
+
+            try:
+                events.put(("reply", guarded(run).model_dump()))
+            except InternalError as err:
+                events.put(("error", {"error": "internal error", "trace_id": err.trace_id}))
+
+        def send() -> Iterator[str]:
+            event = "progress"
+            while event == "progress":
+                event, data = events.get()
+                yield f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+        # Its own thread, so the turn finishes and is saved even if the customer leaves.
+        threading.Thread(target=work, daemon=True).start()
+        return StreamingResponse(send(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
     @app.get("/chat/{thread_id}")
     def latest(thread_id: str, customer_id: Customer) -> ChatResponse:
@@ -203,7 +241,7 @@ def create_app(agent: Optional[SupportAgent] = None, secret: Optional[str] = Non
         return guarded(run)
 
     def known_thread(thread_id: str) -> str:
-        owner = get_store().thread_owner(thread_id)
+        owner = sessions.open_threads().thread_owner(thread_id)
         if owner is None:
             raise HTTPException(404, "no such conversation")
         return owner

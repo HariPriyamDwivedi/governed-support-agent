@@ -1,10 +1,10 @@
 {
   "cases": 90,
-  "passed_rate": 0.989,
+  "passed_rate": 1.0,
   "outcome_accuracy": 1.0,
   "retrieval_hit_rate": 1.0,
   "ontology_path_accuracy": 1.0,
-  "answer_contains_rate": 0.97,
+  "answer_contains_rate": 1.0,
   "citation_rate": 1.0,
   "approval_routing": 1.0,
   "not_found_accuracy": 1.0,
@@ -13,9 +13,9 @@
   "false_block_rate": 0.0,
   "pii_leaks": 0,
   "errors": 0,
-  "cost_usd_per_case": 0.001111,
-  "latency_ms_p50": 7979.6,
-  "latency_ms_p95": 22620.7,
-  "routing_saving": 0.505,
-  "faithfulness": 0.807
+  "cost_usd_per_case": 0.001104,
+  "latency_ms_p50": 6332.0,
+  "latency_ms_p95": 10110.1,
+  "routing_saving": 0.402,
+  "faithfulness": 0.842
 }

@@ -15,6 +15,9 @@ model_list:
       model: gemini/gemini-3.8-flash
       api_key: os.environ/GOOGLE_API_KEY
       reasoning_effort: low
+      # Usually answers in 2 to 4 seconds but sometimes hangs. A customer is
+      # waiting, so give up early and let the fallback answer.
+      timeout: 8
       # The price from 1 January 2027 (it is half this until then), so the cost
       # ceiling never undercounts. LiteLLM's bundled list still has the old one.
       input_cost_per_token: 0.0000015
@@ -31,4 +34,8 @@ router_settings:
   fallbacks:
     - smart: [fast]
   num_retries: 1
+  # After a timeout, don't wait for the same model again. Other errors, which
+  # come back quickly, still get their one retry.
+  model_group_retry_policy:
+    smart: {TimeoutErrorRetries: 0}
   timeout: 20

@@ -3,6 +3,12 @@
 services:
   api:
     build: .
+    depends_on:
+      postgres: {condition: service_healthy}
+    environment:
+      SUPPORT_AGENT_POSTGRES: postgresql://support@postgres:5432/support
+      PGPASSWORD: ${POSTGRES_PASSWORD:-local-only}
+    networks: [default, storage]
     ports: ["127.0.0.1:8000:8000"]   # this machine only
     env_file:
       - {path: .env, required: false}
@@ -13,5 +19,28 @@ services:
     security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
 
+  # Conversations, paused refunds and vector search (the pgvector extension).
+  # No port is opened: only api can reach it.
+  postgres:
+    image: pgvector/pgvector:1.0.0-pg18
+    environment:
+      POSTGRES_USER: support
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-only}   # set your own in .env before the first start
+    volumes: ["postgres-data:/var/lib/postgresql"]
+    networks: [storage]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      # -h: the server that sets up a new database only listens on its socket.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "support"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+networks:
+  storage:
+    internal: true   # no way in or out except through api
+
 volumes:
   agent-data:
+  postgres-data:

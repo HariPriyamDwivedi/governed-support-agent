@@ -73,7 +73,7 @@ def test_parallel_requests_keep_their_own_costs_and_traces(tmp_path):
     log = AuditLog(tmp_path / "audit.jsonl")
     agent = SupportAgent(audit=log)
     with ThreadPoolExecutor(6) as pool:
-        replies = list(pool.map(lambda i: agent.ask("How long does express shipping take?", "CUST-001", f"p{i}"), range(12)))
+        replies = list(pool.map(lambda i: agent.ask("Can I return the vegetables from ORD-10003?", "CUST-003", f"p{i}"), range(12)))
     assert len({r.trace_id for r in replies}) == 12
     events = [json.loads(line) for line in log.path.read_text().splitlines()]
     for i, reply in enumerate(replies):

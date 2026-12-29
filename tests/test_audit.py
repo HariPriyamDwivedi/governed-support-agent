@@ -92,7 +92,7 @@ def test_budget_tripping_at_the_answer_is_audited_as_budget(tmp_path, monkeypatc
     # Pretend each finished call cost $1: classify passes, generate trips the $0.5 ceiling.
     monkeypatch.setattr(BudgetGuard, "spent", lambda self: float(len(self.usage.records)))
     log = AuditLog(tmp_path / "audit.jsonl")
-    reply = SupportAgent(audit=log, max_cost_usd=0.5).ask("How long does express shipping take?", "CUST-001", "a7")
+    reply = SupportAgent(audit=log, max_cost_usd=0.5).ask("How long does express shipping take for 2 items?", "CUST-001", "a7")
     events = [json.loads(l) for l in log.path.read_text().splitlines()]
     assert any(e["event"] == "blocked" and e["reason"] == "budget" for e in events)
     assert [e["group"] for e in events if e["event"] == "model_call"] == ["fast"]
