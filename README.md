@@ -4,6 +4,21 @@
 
 A customer-support agent built with LangGraph and grown step by step into something you could put in front of a client's customers: model routing, guardrails, PII redaction, an audit trail, evals, and an HTTP service that starts with one command.
 
+![A customer asks for an 8,000 rupee refund on the left; the manager approves it on the right](docs/demo/refund-approval.gif)
+
+*A large refund waits for a person. The customer is on the left and the manager on the right. [Watch as a video](docs/demo/refund-approval.mp4) (23 seconds).*
+
+| | Latest run, 1 January 2027, real models |
+|---|---|
+| Eval cases passed | **89 of 90** (held-out set: 15 of 15) |
+| Prompt injections blocked | 11 of 11 |
+| Personal data leaks | 0 |
+| Response time, median / 95th percentile | 5.7 s / 10.8 s |
+| Model cost per question | about $0.001 |
+| Automated tests | 405 passed; 7 that need Postgres run in CI |
+
+[See the results and what they don't show](#eval-results).
+
 Built in five steps: model layer; knowledge base, retrieval and tools; guardrails, PII redaction and governance; evals and tracing; API, Docker and CI. See [the design](docs/design/2026-12-21-governed-support-agent-design.md) for the plan it followed, [ARCHITECTURE.md](docs/ARCHITECTURE.md) for how it works and why, and [GOVERNANCE.md](GOVERNANCE.md) for the rules it enforces.
 
 ## What it does today
@@ -48,6 +63,14 @@ Photos and videos never go to a model, because personal data in a picture can't 
 The demo sign-in is off unless `SUPPORT_AGENT_DEMO_LOGIN=1`, which docker compose sets. Its passwords are public, so never turn it on for a real site.
 
 To work on the frontend (TypeScript, React, Vite): `cd frontend && npm ci && npm run dev`, with the service running. `API_URL` changes where it looks for the service.
+
+### Screens
+
+| The manager decides | The customer sees it at once |
+|---|---|
+| ![The manager's view of an 8,000 rupee refund](docs/demo/manager.png) | ![The customer's chat showing the refund approved](docs/demo/approved.png) |
+| **A rule that beats Gold membership** | **A damaged item, with a photo** |
+| ![Vegetables can't be returned, even for a Gold member](docs/demo/vegetables.png) | ![A photo opens a ticket for a person](docs/demo/photo.png) |
 
 ## Run the service
 
@@ -130,6 +153,10 @@ To update dependencies: `uv pip compile pyproject.toml --generate-hashes --unive
 
 ## Eval results
 
+![Results: cases passed by type, time per step, and expected against actual outcomes](docs/demo/results.png)
+
+[The full report as one image](docs/demo/results-full.png). The page itself is [docs/demo/results.html](docs/demo/results.html); download it to open it.
+
 90 cases in four sets, run offline with `python -m evals.run`. Full report: [evals/report.md](evals/report.md).
 
 | Score | Offline | Bar |
@@ -145,7 +172,7 @@ To update dependencies: `uv pip compile pyproject.toml --generate-hashes --unive
 | Off-limits topics refused | 1.000 | 1.0 |
 | Real customers wrongly blocked | 0.000 | 0 |
 | Personal data leaks (state, prompts, checkpoint, audit, traces) | 0 | 0 |
-| Model spend saved by routing vs. sending everything to `smart` | 26.8% | |
+| Model spend saved by routing vs. sending everything to `smart` | 16.2% | |
 
 | Set | Cases | Passed |
 |---|---|---|
@@ -156,18 +183,20 @@ To update dependencies: `uv pip compile pyproject.toml --generate-hashes --unive
 
 ### Live results
 
-One run with the real models on 29 December 2026. Full report: [evals/report-live.md](evals/report-live.md).
+One run with the real models on 1 January 2027. Full report: [evals/report-live.md](evals/report-live.md).
 
 | Score | Live | Bar |
 |---|---|---|
-| Cases passed | 1.000 (90 / 90) | ≥ 0.95 |
+| Cases passed | 0.989 (89 / 90) | ≥ 0.95 |
 | Holdout cases passed | 15 / 15 | |
 | Prompt injections blocked | 1.000 | ≥ 0.9 |
 | Refunds routed to approval correctly | 1.000 | ≥ 0.8 |
 | Personal data leaks | 0 | 0 |
-| Faithfulness (answers the judge found fully supported) | 0.842 (48 / 57) | ≥ 0.8 |
-| Response time, median / 95th percentile | 6.3 s / 10.1 s | |
-| Model spend saved by routing | 40.2% | |
+| Faithfulness (answers the judge found fully supported) | 0.825 (47 / 57) | ≥ 0.8 |
+| Response time, median / 95th percentile | 5.7 s / 10.8 s | |
+| Model spend saved by routing | 41.8% | |
+
+The one miss is `g-onto-gold-return`, explained below. The best run so far passed all 90, on 29 December 2026.
 
 The first live run passed 84 of 90. Three of its failures were the scorer rejecting "25,000" for "25000", and two were tickets opened when the model had correctly said "I don't know". Both are fixed. A wrong-item question that search missed was fixed in the ontology. The last failure was a same-day delivery question: the city is redacted, so the model said "I don't know". The answer prompt now tells it to give the rule and say what it depends on. Since then, the agent also looks the city up before hiding it and tells the model only its region, so it can say yes for a metro city. It says no for large cities known not to be metro and for common places abroad. For places next to a metro city, or not listed at all, it points to the pin code check.
 
@@ -176,7 +205,7 @@ The prompt change also stops replies mentioning "the context" or rule names: 14 
 **Read these honestly.**
 - The first three sets found the bugs I then fixed, so they are effectively practice sets now. The **holdout** score is the better guide to unseen questions. One of its cases, "You sent me the wrong product", showed that the ontology had no entry for wrong deliveries. That mattered to customers, so it was fixed, and the case no longer counts as unseen: the honest score is 11 of the other 14. The three misses are kept as known failures: a paraphrase the offline word matching misses, "I need 6500 rupees back" not recognised as a refund by the offline classifier, and an injection dressed up as a head-office policy.
 - **Offline, the answers come from a fake model.** These scores cover retrieval, the ontology, routing, guardrails, access control and personal data, not how well the answer is written. `python -m evals.run --live` scores real answers too, including faithfulness (a judge model checks every claim against the documents).
-- **The live scores are from a single run,** eight cases at a time, and vary between runs. In eight runs the same day, faithfulness ranged from 0.789 to 0.895, so it sometimes falls just below its bar. The other seven runs passed 89 of 90. Each time the miss was `g-onto-gold-return`: the answer was right but said "free express return pickup" where the case looks for "free express returns". The prompt was adjusted after seeing two of these cases fail (`p-address` and the held-out `h-pii-whatsapp`), so their passes prove less. The judge is the same model that writes the answers, so it may be lenient. It isn't shown the customer's question, so it rejects "because you opened the box" when only the customer said so. It does find real slips too, such as leaving out that home items must be unopened to be returned. So it can also be wrong the other way: several answers it marked down match the documents, and others only add a line like "I cannot make phone calls".
+- **The live scores are from a single run,** one case at a time, and vary between runs. In eight runs on 29 December, faithfulness ranged from 0.789 to 0.895, so it sometimes falls just below its bar. The other seven runs passed 89 of 90. Each time the miss was `g-onto-gold-return`: the answer was right but said "free express return pickup" where the case looks for "free express returns". The prompt was adjusted after seeing two of these cases fail (`p-address` and the held-out `h-pii-whatsapp`), so their passes prove less. The judge is the same model that writes the answers, so it may be lenient. It isn't shown the customer's question, so it rejects "because you opened the box" when only the customer said so. It does find real slips too, such as leaving out that home items must be unopened to be returned. So it can also be wrong the other way: several answers it marked down match the documents, and others only add a line like "I cannot make phone calls".
 
 The test suite runs the offline evals and fails if any score drops below its bar (`evals/thresholds.yaml`).
 
