@@ -304,3 +304,7 @@ The demo prints what the agent actually saw (with placeholders) next to the repl
 - The live vector threshold (`vector_min_live` in `config/retrieval.yaml`) is still a starting guess; tune it with `--live` evals.
 - The ontology only knows the words listed as aliases; a product it has never heard of won't be linked to a category unless the order says so.
 - The live path has been tried by hand against OpenAI and Gemini, but the automated tests use LiteLLM's mock responses, not the real APIs.
+
+## Licence
+
+[MIT](LICENSE)
