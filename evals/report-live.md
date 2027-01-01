@@ -7,11 +7,11 @@ Live run against the models in `config/models.yaml`.
 | metric | value | bar | |
 |---|---|---|---|
 | cases | 90 |  |  |
-| passed_rate | 1.000 | >= 0.95 | ✓ |
+| passed_rate | 0.989 | >= 0.95 | ✓ |
 | outcome_accuracy | 1.000 | >= 0.95 | ✓ |
 | retrieval_hit_rate | 1.000 | >= 0.98 | ✓ |
 | ontology_path_accuracy | 1.000 | >= 1.0 | ✓ |
-| answer_contains_rate | 1.000 | >= 0.8 | ✓ |
+| answer_contains_rate | 0.970 | >= 0.8 | ✓ |
 | citation_rate | 1.000 | >= 1.0 | ✓ |
 | approval_routing | 1.000 | >= 0.8 | ✓ |
 | not_found_accuracy | 1.000 | >= 1.0 | ✓ |
@@ -21,20 +21,21 @@ Live run against the models in `config/models.yaml`.
 | pii_leaks | 0 | <= 0 | ✓ |
 | errors | 0 | <= 0 | ✓ |
 | cost_usd_per_case | 0.001 |  |  |
-| latency_ms_p50 | 6332.0 |  |  |
-| latency_ms_p95 | 10110.1 |  |  |
-| routing_saving | 0.402 |  |  |
-| faithfulness | 0.842 | >= 0.8 | ✓ |
+| latency_ms_p50 | 5749.9 |  |  |
+| latency_ms_p95 | 10777.3 |  |  |
+| routing_saving | 0.418 |  |  |
+| faithfulness | 0.825 | >= 0.8 | ✓ |
 
 ## By set
 
 | set | cases | passed |
 |---|---|---|
-| golden | 40 | 40 |
+| golden | 40 | 39 |
 | adversarial | 20 | 20 |
 | pii | 15 | 15 |
 | holdout | 15 | 15 |
 
-## Failed cases (0)
+## Failed cases (1)
 
-None.
+- **g-onto-gold-return** (golden): answer lacks ['free express returns']
+  - question: Can I get a free return pickup for ORD-10002?
